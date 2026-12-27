@@ -21,6 +21,7 @@ of this version.
 
 - Agent: Linux with cgroup v2 for container metrics, and Docker as the container engine.
 - Server: Linux, or a container.
+- The image is built for x86-64 (`amd64`) and ARM (`arm64`).
 
 ## Quick start with Docker Compose
 
@@ -29,7 +30,7 @@ This runs the server and an agent on the same host.
 ```sh
 git clone https://github.com/spartaskai/gozcutelemetri.git
 cd gozcutelemetri/deploy
-docker compose build
+docker compose pull
 docker compose run --rm server set-password
 docker compose run --rm server add-server -name web-1
 ```
@@ -46,6 +47,9 @@ The panel is on <http://127.0.0.1:8470>. From another computer, use an SSH tunne
 ```sh
 ssh -L 8470:127.0.0.1:8470 you@your-server
 ```
+
+To update, run `docker compose pull` and `docker compose up -d`. To stay on one version, write for example
+`GOZCUTELEMETRI_VERSION=0.1.0` to `deploy/.env`.
 
 ### Access logs
 
@@ -198,8 +202,11 @@ go test -count=1 -tags acceptance ./test     # Linux; kills both sides while log
 (cd web && npm run lint && npm test)
 ```
 
+`docker build -t ghcr.io/spartaskai/gozcutelemetri .` builds the image that the Compose file uses. A tag
+such as `v0.1.0` makes GitHub test and publish it.
+
 The host metrics, the queue's lock and log rotation by renaming can be tested on Linux only.
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE). The licenses of the libraries in the image are in `/usr/share/licenses/gozcutelemetri`.

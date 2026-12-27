@@ -3,8 +3,7 @@ name: gozcutelemetri
 
 services:
   server:
-    build: ..
-    image: gozcutelemetri
+    image: ghcr.io/spartaskai/gozcutelemetri:${GOZCUTELEMETRI_VERSION:-latest}
     restart: unless-stopped
     ports:
       - "127.0.0.1:8470:8470" # panel
@@ -18,7 +17,7 @@ services:
     mem_limit: 192m
 
   agent:
-    image: gozcutelemetri
+    image: ghcr.io/spartaskai/gozcutelemetri:${GOZCUTELEMETRI_VERSION:-latest}
     command: [agent]
     restart: unless-stopped
     # The host's network counters are visible only from the host's network.

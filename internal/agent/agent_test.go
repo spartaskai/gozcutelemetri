@@ -209,7 +209,7 @@ func TestAFullSpoolDropsMetricsButNoRequests(t *testing.T) {
 		defer stop()
 		after(5 * time.Minute)
 		server.down.Store(false)
-		after(20 * time.Second)
+		after(maxDelay) // the longest pause between two attempts
 		if first := server.all(t)[0].Report; first.MetricsDropped == 0 || first.Sources[1].State != domain.SourceWaiting {
 			t.Errorf("the full spool is not reported: %+v", first)
 		}

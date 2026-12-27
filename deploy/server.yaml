@@ -1,0 +1,10 @@
+# Settings of the server in a container. All settings with their defaults are in the README.
+
+ingest:
+  listen: 0.0.0.0:8471
+
+panel:
+  listen: 0.0.0.0:8470
+  # The port is published on 127.0.0.1 only, see compose.yaml. Without this line the server refuses
+  # to serve the panel on every address without HTTPS.
+  access: container

@@ -1,0 +1,205 @@
+# gozcutelemetri
+
+Metrics and access-log statistics for your servers, in one small program with a web panel.
+
+An agent on each server reads the access logs of Caddy or nginx and measures the host and its Docker
+containers. It sends the results to one server, which stores them in a single SQLite file and shows
+them. gozcutelemetri watches and explains; it never blocks traffic and never changes anything on a
+monitored server.
+
+**Status: 0.1, early.** Metrics work. Attack detection, which is the goal of the project, is not part
+of this version.
+
+## What it shows
+
+- **Status:** every server with CPU, memory, fullest disk, requests per second, share of 5xx answers and
+  p95 response time. Servers with a problem come first. Data that was lost or is late is shown there too.
+- **Metrics:** the same values over 1 hour to 30 days, 4xx and 5xx answers, network, load, and CPU and
+  memory of each container. Missing data is a gap, not a zero.
+
+## Requirements
+
+- Agent: Linux with cgroup v2 for container metrics, and Docker as the container engine.
+- Server: Linux, or a container.
+
+## Quick start with Docker Compose
+
+This runs the server and an agent on the same host.
+
+```sh
+git clone https://github.com/spartaskai/gozcutelemetri.git
+cd gozcutelemetri/deploy
+docker compose build
+docker compose run --rm server set-password
+docker compose run --rm server add-server -name web-1
+```
+
+The last command prints a key and a fingerprint. Write the key to `deploy/agent.key` and the fingerprint
+to `server.fingerprint` in `deploy/agent.yaml`. Then start both:
+
+```sh
+docker compose up -d
+```
+
+The panel is on <http://127.0.0.1:8470>. From another computer, use an SSH tunnel:
+
+```sh
+ssh -L 8470:127.0.0.1:8470 you@your-server
+```
+
+### Access logs
+
+Enable the logs you have in `deploy/agent.yaml`, and mount their directories in `deploy/compose.yaml`.
+
+**Caddy** writes no access log until a site asks for it. The default JSON format is what the agent reads:
+
+```
+example.com {
+	log {
+		output file /var/log/caddy/access.log {
+			roll_size 20MiB
+			roll_keep 5
+		}
+	}
+}
+```
+
+The two `roll_` lines limit the disk space of the log. The agent needs only the lines it has not read
+yet, so a few old files are enough.
+
+**nginx** works with its predefined `combined` format, which has no response times. To get them, add a
+format and use `format: json` in `agent.yaml`:
+
+```nginx
+log_format gozcutelemetri escape=json
+  '{"time":"$time_iso8601","status":$status,"bytes":$body_bytes_sent,"duration":$request_time}';
+access_log /var/log/nginx/metrics.log gozcutelemetri;
+```
+
+By default the agent starts at the end of an existing log. It follows rotation by renaming (Caddy,
+logrotate) and by `copytruncate`, and catches up with rotated and gzip-compressed logs after a stop.
+
+### More servers
+
+1. Publish port 8471 of the server on an address that the other servers can reach. It accepts only
+   agents with a key.
+2. Run `add-server -name <name>` for each of them.
+3. Start the `agent` service there, with `server.url` set to `https://<address>:8471`.
+
+`add-server -name <name> -replace-key` replaces a lost key; the old one stops working at once.
+
+### Panel behind a web server
+
+Set `panel.access: https_proxy` in `server.yaml` and forward to port 8470. The web server must add HTTPS
+and `X-Forwarded-For`, which limits sign-in attempts per client. Caddy does both by itself:
+
+```
+panel.example.com {
+	reverse_proxy 127.0.0.1:8470
+}
+```
+
+nginx, inside a `server` block with your certificate:
+
+```nginx
+location / {
+	proxy_pass http://127.0.0.1:8470;
+	proxy_set_header Host $host;
+	proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+}
+```
+
+Alternatively, give the panel its own certificate with `panel.cert_file` and `panel.key_file`.
+
+## Settings
+
+Every setting with its default. Only the ones marked as required have to be in the file.
+
+```yaml
+# agent.yaml
+server:
+  url: https://127.0.0.1:8471                     # required
+  key_file: /etc/gozcutelemetri/agent.key         # required
+  fingerprint: ""      # certificate of the server; empty: it must be trusted by the system
+spool:                 # batches that wait for the server
+  dir: /var/lib/gozcutelemetri/spool
+  max_size_mb: 256
+logs: []               # each with name, type (caddy, nginx), path, and optionally:
+                       #   format: combined or json (nginx only)
+                       #   from_start: true to read an existing log from its beginning
+host:
+  enabled: true
+  interval: 10s
+  proc_path: /proc
+  disks:               # any path on the disk, and the name to show
+    - name: /
+      path: /
+containers:
+  enabled: false
+  interval: 10s
+  cgroup_path: /sys/fs/cgroup
+  docker_path: /var/lib/docker/containers
+```
+
+```yaml
+# server.yaml
+data_dir: /var/lib/gozcutelemetri
+ingest:                # where agents connect, always with TLS
+  listen: 127.0.0.1:8471
+  cert_file: ""        # empty: the server creates its own certificate
+  key_file: ""
+panel:
+  listen: 127.0.0.1:8470
+  access: loopback     # or https_proxy, or container
+  cert_file: ""
+  key_file: ""
+retention:
+  minute_days: 30      # one-minute values
+  hour_days: 365       # one-hour values
+  max_size_mb: 1024    # the oldest data is deleted first; the last 24 hours always stay
+```
+
+## Data and privacy
+
+- **Stored:** counts per minute and hour. Single requests are not stored.
+- **Not sent:** the agent reads time, status, size and duration of a request. Client addresses, paths and
+  user agents never leave the monitored server.
+- **Containers:** names come from Docker's description files, which also hold the environment variables of
+  the containers. The agent uses only the name. It does not use the Docker socket.
+- **Access to the host:** in the Compose file, the agent runs as root without capabilities except
+  `DAC_READ_SEARCH`, which allows reading files of other users. It sees only the mounted paths, read-only.
+
+## Delivery
+
+The agent writes every batch to disk before it sends it, and deletes it after the server has stored it.
+The server stores a batch and its number in one transaction, so a repeated batch is counted once. Stopping
+or killing either side loses no requests and counts none twice, as long as the logs are still there.
+
+When the queue on the agent is full, log readers wait and measurements are dropped. The panel shows both.
+Records older than `minute_days` or more than 10 minutes in the future are refused and counted.
+
+## Limits
+
+- Network traffic is read from the interfaces of the IPv4 default route.
+- Podman, containerd without Docker, and rootless Docker are not supported.
+- p50 and p95 are estimates from a histogram with fixed steps from 1 ms to 10 s.
+- One password for the panel, without a second factor.
+
+## Development
+
+Go 1.26 and Node.js 22.18 or later.
+
+```sh
+(cd web && npm ci && npm run build)          # the panel becomes part of the program
+go build ./cmd/gozcutelemetri
+
+go test ./...
+go test -count=1 -tags acceptance ./test     # Linux; kills both sides while logs rotate, 2 minutes
+(cd web && npm run lint && npm test)
+```
+
+The host metrics, the queue's lock and log rotation by renaming can be tested on Linux only.
+
+## License
+
+[MIT](LICENSE)

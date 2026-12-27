@@ -1,0 +1,31 @@
+# Settings of the agent in a container. All settings with their defaults are in the README.
+
+server:
+  url: https://127.0.0.1:8471
+  key_file: /etc/gozcutelemetri/agent.key
+  # Printed by "add-server" together with the key.
+  fingerprint: sha256:replace-me
+
+spool:
+  dir: /spool
+
+# Remove the # in front of the logs you have, here and in compose.yaml.
+logs:
+  # - name: caddy
+  #   type: caddy
+  #   path: /logs/caddy/access.log
+  # - name: nginx
+  #   type: nginx
+  #   format: combined
+  #   path: /logs/nginx/access.log
+
+host:
+  proc_path: /host/proc
+  disks:
+    - name: /
+      path: /host/system-disk
+
+containers:
+  enabled: true
+  cgroup_path: /host/cgroup
+  docker_path: /host/containers

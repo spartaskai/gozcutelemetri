@@ -1,0 +1,10 @@
+.git
+.agents
+.claude
+AGENTS.md
+CLAUDE.md
+deploy
+web/node_modules
+web/dist
+**/*.key
+**/*.db*

@@ -1,0 +1,58 @@
+# Private working rules and skills. They stay on the developer's machine and are never published.
+/AGENTS.md
+/CLAUDE.md
+/CLAUDE.local.md
+/GEMINI.md
+/.agents/
+/.claude/
+/.cursor/
+/.cursorrules
+/.windsurf/
+/.windsurfrules
+/.github/copilot-instructions.md
+/.mcp.json
+/private/
+
+# Secrets and local configuration
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+*.crt
+/agent.yaml
+/server.yaml
+*.local.yaml
+
+# Runtime data
+/data/
+/spool/
+*.db
+*.db-shm
+*.db-wal
+*.log
+
+# Build output
+/bin/
+/dist/
+/gozcutelemetri
+*.exe
+*.test
+*.out
+*.prof
+coverage.*
+
+# Web panel
+/web/node_modules/
+/web/dist/*
+!/web/dist/.gitkeep
+*.tsbuildinfo
+
+# Editors and operating systems
+.idea/
+.vscode/
+*.swp
+*~
+.DS_Store
+Thumbs.db
+Desktop.ini

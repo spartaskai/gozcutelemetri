@@ -1,0 +1,52 @@
+# The server and an agent on the same host. On other hosts, run the agent service only.
+name: gozcutelemetri
+
+services:
+  server:
+    build: ..
+    image: gozcutelemetri
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8470:8470" # panel
+      - "127.0.0.1:8471:8471" # agents; publish on a reachable address for agents on other hosts
+    volumes:
+      - ./server.yaml:/etc/gozcutelemetri/server.yaml:ro
+      - server-data:/var/lib/gozcutelemetri
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 192m
+
+  agent:
+    image: gozcutelemetri
+    command: [agent]
+    restart: unless-stopped
+    # The host's network counters are visible only from the host's network.
+    network_mode: host
+    # Log files and Docker's directory belong to other users. The capability allows reading them, and
+    # nothing else.
+    user: "0:0"
+    cap_drop: [ALL]
+    cap_add: [DAC_READ_SEARCH]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    mem_limit: 64m
+    volumes:
+      - ./agent.yaml:/etc/gozcutelemetri/agent.yaml:ro
+      - type: bind
+        source: ./agent.key
+        target: /etc/gozcutelemetri/agent.key
+        read_only: true
+        bind: { create_host_path: false }
+      - agent-spool:/spool
+      - /proc:/host/proc:ro
+      - /etc/os-release:/host/system-disk:ro # any file on a disk is enough to ask for its usage
+      - /sys/fs/cgroup:/host/cgroup:ro
+      - /var/lib/docker/containers:/host/containers:ro
+      # Access logs, see agent.yaml. Mount directories, not files: a rotated log is a new file.
+      # - /var/log/caddy:/logs/caddy:ro
+      # - /var/log/nginx:/logs/nginx:ro
+
+volumes:
+  server-data:
+  agent-spool:

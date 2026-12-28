@@ -80,6 +80,69 @@ type MetricPoint struct {
 	Value float64
 }
 
+// URL is what a request asked for.
+type URL struct {
+	Method string
+	Host   string
+	Path   string
+}
+
+// ErrorFilter selects failed requests. An empty field selects everything.
+type ErrorFilter struct {
+	Since  time.Time
+	Source string
+	Class  domain.StatusClass
+	Client string
+	URL    URL // selected as a whole, by its path
+	Limit  int // items in the answer
+}
+
+// ErrorCount says how often and when requests failed.
+type ErrorCount struct {
+	Requests    int64
+	Statuses    []StatusCount // the most frequent one first
+	First, Last time.Time
+}
+
+type StatusCount struct {
+	Status   int
+	Requests int64
+}
+
+// ErrorClient is one client that got errors. Its address is empty when the log does not contain it, and
+// for Others: the clients that came when there was no room for more.
+type ErrorClient struct {
+	ErrorCount
+	Address string
+	Others  bool
+	// URLs is the number of different known URLs; there are more of them when MoreURLs is set.
+	URLs     int64
+	MoreURLs bool
+}
+
+// ErrorClients holds the clients with the most errors. Total counts those beyond the limit too.
+type ErrorClients struct {
+	Items []ErrorClient
+	Total int64
+}
+
+// ErrorURL is one URL that failed. It is empty when the log does not contain it, and for Others: the
+// URLs that were asked for when there was no room for more.
+type ErrorURL struct {
+	ErrorCount
+	URL
+	Others bool
+	// Clients is the number of different known clients; there are more of them when MoreClients is set.
+	Clients     int64
+	MoreClients bool
+}
+
+// ErrorURLs holds the URLs with the most errors. Total counts those beyond the limit too.
+type ErrorURLs struct {
+	Items []ErrorURL
+	Total int64
+}
+
 // ReportStore answers the questions of the panel. An empty source means all sources.
 type ReportStore interface {
 	HTTPPoints(ctx context.Context, agentID int64, source string, s Span) ([]HTTPPoint, error)
@@ -88,6 +151,8 @@ type ReportStore interface {
 	MetricPoints(ctx context.Context, agentID int64, s Span) ([]MetricPoint, error)
 	// LatestMetrics returns the newest sample of each metric measured since the given time.
 	LatestMetrics(ctx context.Context, agentID int64, since time.Time) ([]MetricPoint, error)
+	ErrorClients(ctx context.Context, agentID int64, f ErrorFilter) (ErrorClients, error)
+	ErrorURLs(ctx context.Context, agentID int64, f ErrorFilter) (ErrorURLs, error)
 }
 
 // AccessStore keeps the panel password and its sessions.
@@ -109,6 +174,9 @@ type RetentionStore interface {
 	DeleteUnused(ctx context.Context, now, streamsBefore time.Time) error
 	// OldestBucket returns the zero time when there is none.
 	OldestBucket(ctx context.Context, step time.Duration) (time.Time, error)
+	// DeleteErrorsBefore and OldestError do the same for the errors by client and URL.
+	DeleteErrorsBefore(ctx context.Context, before time.Time) error
+	OldestError(ctx context.Context) (time.Time, error)
 	// Shrink returns free pages to the file system and reports the size that is left.
 	Shrink(ctx context.Context) (bytes int64, err error)
 }

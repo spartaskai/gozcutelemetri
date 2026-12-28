@@ -36,6 +36,7 @@ type Server struct {
 	Retention struct {
 		MinuteDays int   `yaml:"minute_days"`
 		HourDays   int   `yaml:"hour_days"`
+		ErrorDays  int   `yaml:"error_days"`
 		MaxSizeMB  int64 `yaml:"max_size_mb"`
 	} `yaml:"retention"`
 }
@@ -51,7 +52,7 @@ func LoadServer(path string) (*Server, error) {
 	c := &Server{DataDir: "/var/lib/gozcutelemetri"}
 	c.Ingest.Listen = "127.0.0.1:8471"
 	c.Panel.Listen, c.Panel.Access = "127.0.0.1:8470", AccessLoopback
-	c.Retention.MinuteDays, c.Retention.HourDays, c.Retention.MaxSizeMB = 30, 365, 1024
+	c.Retention.MinuteDays, c.Retention.HourDays, c.Retention.ErrorDays, c.Retention.MaxSizeMB = 30, 365, 30, 1024
 	if err := load(path, c); err != nil {
 		return nil, err
 	}
@@ -84,6 +85,9 @@ func (c *Server) check() error {
 	if c.Retention.MinuteDays < 1 || c.Retention.HourDays < c.Retention.MinuteDays {
 		problems = append(problems, problem("retention: minute_days must be at least 1 and hour_days not smaller"))
 	}
+	if c.Retention.ErrorDays < 1 {
+		problems = append(problems, problem("retention.error_days must be at least 1"))
+	}
 	if c.Retention.MaxSizeMB < minDatabaseMB {
 		problems = append(problems, problem("retention.max_size_mb must be at least %d", minDatabaseMB))
 	}
@@ -93,6 +97,7 @@ func (c *Server) check() error {
 func (c *Server) DatabasePath() string     { return filepath.Join(c.DataDir, databaseName) }
 func (c *Server) MinuteAge() time.Duration { return time.Duration(c.Retention.MinuteDays) * day }
 func (c *Server) HourAge() time.Duration   { return time.Duration(c.Retention.HourDays) * day }
+func (c *Server) ErrorAge() time.Duration  { return time.Duration(c.Retention.ErrorDays) * day }
 func (c *Server) MaxBytes() int64          { return c.Retention.MaxSizeMB * megabyte }
 
 // BrowserUsesHTTPS reports whether browsers reach the panel over HTTPS.

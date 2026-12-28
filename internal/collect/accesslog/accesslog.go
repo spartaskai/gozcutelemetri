@@ -21,6 +21,8 @@ type Collector struct {
 	SourceKind string
 	Parser     Parser
 	Tailer     *tail.Tailer
+	// HideClients leaves out the client addresses.
+	HideClients bool
 }
 
 func (c *Collector) Name() string { return c.SourceName }
@@ -39,9 +41,22 @@ func (c *Collector) Run(ctx context.Context, from *ports.Position, emit ports.Em
 			}
 			if ok {
 				request.Source = c.SourceName
+				request.Origin = c.origin(&request)
 				e.Requests = append(e.Requests, request)
 			}
 		}
 		return emit(ctx, e)
 	})
+}
+
+// origin is the only place that decides what is said about a client: nothing unless it got an error.
+func (c *Collector) origin(r *domain.HTTPRequest) domain.Origin {
+	if !domain.IsError(r.Status) {
+		return domain.Origin{}
+	}
+	origin := r.Origin
+	if c.HideClients {
+		origin.Client = ""
+	}
+	return origin
 }

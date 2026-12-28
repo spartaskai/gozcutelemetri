@@ -34,6 +34,8 @@ type Handler func(ctx context.Context, c Chunk) error
 // Tailer follows one log file. It is not safe for concurrent use.
 type Tailer struct {
 	Path string
+	// Locate finds Path at the start of every Run. It is nil for a log that stays in one place.
+	Locate func() (string, error)
 	// FromStart reads an existing log from its beginning when there is no saved position.
 	FromStart bool
 	Poll      time.Duration
@@ -45,7 +47,7 @@ type Tailer struct {
 // Run hands over every line after from until ctx ends. Lines are neither lost nor repeated when the
 // next Run starts from the last position handed over.
 func (t *Tailer) Run(ctx context.Context, from *ports.Position, handle Handler) error {
-	file, err := os.Open(t.Path)
+	file, err := t.open()
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			t.wasMissing = true // everything in a log that appears later is new
@@ -59,6 +61,17 @@ func (t *Tailer) Run(ctx context.Context, from *ports.Position, handle Handler) 
 		return err
 	}
 	return t.follow(ctx, &file, cur, handle)
+}
+
+func (t *Tailer) open() (*os.File, error) {
+	if t.Locate != nil {
+		path, err := t.Locate()
+		if err != nil {
+			return nil, err
+		}
+		t.Path = path
+	}
+	return os.Open(t.Path)
 }
 
 func (t *Tailer) start(ctx context.Context, file *os.File, from *ports.Position, handle Handler) (*cursor, error) {

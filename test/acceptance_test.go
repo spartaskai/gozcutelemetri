@@ -8,6 +8,7 @@ import (
 	"compress/gzip"
 	"encoding/json"
 	"fmt"
+	"io"
 	"math"
 	"math/rand/v2"
 	"net"
@@ -94,7 +95,7 @@ func (w *weblog) open() {
 }
 
 func (w *weblog) write(done <-chan struct{}) {
-	statuses := []int{200, 200, 200, 204, 301, 404, 500}
+	statuses := []int{200, 200, 200, 204, 301, 404, 404, 500}
 	for i := 0; ; i++ {
 		select {
 		case <-done:
@@ -199,13 +200,28 @@ func compress(t *testing.T, path string) {
 	}
 }
 
+// client returns a scanner that never asks for the same path twice, or one of 80 usual clients. Together
+// they fill more rows than the server keeps, and fewer than the 100 clients that the panel lists.
+func client() (address, path string) {
+	if rand.N(2) == 0 {
+		return "198.51.100.1", fmt.Sprintf("/%d%s?token=secret", rand.Int64(), strings.Repeat("/long", rand.N(100)))
+	}
+	return fmt.Sprintf("192.0.2.%d", 1+rand.N(80)), fmt.Sprintf("/page/%d?token=secret", rand.N(20))
+}
+
 func caddyLine(at time.Time, status int) string {
-	return fmt.Sprintf(`{"level":"info","ts":%f,"logger":"http.log.access","msg":"handled request","request":{"method":"GET","uri":"/%d"},"duration":0.012,"size":100,"status":%d}`,
-		float64(at.UnixMicro())/1e6, rand.Int64(), status)
+	address, path := client()
+	return fmt.Sprintf(`{"level":"info","ts":%f,"logger":"http.log.access","msg":"handled request","request":{"remote_ip":"%s","method":"GET","host":"www.example.com","uri":"%s"},"duration":0.012,"size":100,"status":%d}`,
+		float64(at.UnixMicro())/1e6, address, path, status)
 }
 
 func nginxLine(at time.Time, status int) string {
-	return fmt.Sprintf(`192.0.2.1 - - [%s] "GET /%d HTTP/1.1" %d 100 "-" "acceptance"`, at.Format("02/Jan/2006:15:04:05 -0700"), rand.Int64(), status)
+	address, path := client()
+	request := "GET " + path + " HTTP/1.1"
+	if status == http.StatusNotFound && rand.N(10) == 0 {
+		request = `\x16\x03\x01 not HTTP`
+	}
+	return fmt.Sprintf(`%s - - [%s] "%s" %d 100 "-" "acceptance"`, address, at.Format("02/Jan/2006:15:04:05 -0700"), request, status)
 }
 
 func freeAddress(t *testing.T) string {
@@ -303,6 +319,27 @@ logs:
 			}
 		}
 		t.Logf("%s: wrote %d requests and %d broken lines, stored %v", name, w.good, w.bad, got)
+		answer := p.errors(name)
+		if strings.Contains(answer, "secret") {
+			t.Errorf("%s: a query string was stored", name)
+		}
+		var lists struct {
+			Clients struct {
+				Items []struct{ Requests int }
+			}
+			URLs struct{ Total int }
+		}
+		if err := json.Unmarshal([]byte(answer), &lists); err != nil {
+			t.Fatal(err)
+		}
+		listed := 0
+		for _, c := range lists.Clients.Items {
+			listed += c.Requests
+		}
+		if want := w.class[4] + w.class[5]; listed != want {
+			t.Errorf("%s: %d errors in the list of clients, want %d", name, listed, want)
+		}
+		t.Logf("%s: %d errors of %d clients for %d URLs", name, listed, len(lists.Clients.Items), lists.URLs.Total)
 	}
 	t.Logf("killed the server %d times and the agent %d times", server.kills, agent.kills)
 	if server.kills < 3 || agent.kills < 5 {
@@ -353,6 +390,20 @@ func (p *panelClient) waitFor(source string, total int) map[int]int {
 	}
 	time.Sleep(5 * time.Second)
 	return p.stored(source)
+}
+
+func (p *panelClient) errors(source string) string {
+	p.t.Helper()
+	response, err := p.http.Get(p.base + "/api/servers/1/errors?range=1h&source=" + source)
+	if err != nil {
+		p.t.Fatal(err)
+	}
+	defer response.Body.Close()
+	body, err := io.ReadAll(response.Body)
+	if err != nil || response.StatusCode != http.StatusOK {
+		p.t.Fatalf("errors: %s, %v", response.Status, err)
+	}
+	return string(body)
 }
 
 func (p *panelClient) stored(source string) map[int]int {

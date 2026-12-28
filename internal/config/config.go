@@ -63,6 +63,7 @@ func checkPair(name, cert, key string) error {
 const (
 	KindCaddy      = "caddy"
 	KindNginx      = "nginx"
+	KindGin        = "gin"
 	KindHost       = "host"
 	KindContainers = "containers"
 
@@ -71,7 +72,7 @@ const (
 )
 
 // LogKinds are the kinds that produce requests.
-var LogKinds = []string{KindCaddy, KindNginx}
+var LogKinds = []string{KindCaddy, KindNginx, KindGin}
 
 // Agent is the configuration of the agent.
 type Agent struct {
@@ -107,12 +108,19 @@ type Disk struct {
 
 // Log is one access log.
 type Log struct {
-	Name      string `yaml:"name"`
-	Type      string `yaml:"type"`
-	Format    string `yaml:"format"`
-	Path      string `yaml:"path"`
+	Name   string `yaml:"name"`
+	Type   string `yaml:"type"`
+	Format string `yaml:"format"`
+	Path   string `yaml:"path"`
+	// Container is the name of the container whose output is the log.
+	Container string `yaml:"container"`
 	FromStart bool   `yaml:"from_start"`
+	// ClientIP is nil when the setting is not in the file; see ReadsClientIP.
+	ClientIP *bool `yaml:"client_ip"`
 }
+
+// ReadsClientIP reports whether the addresses of clients that got an error are sent to the server.
+func (l Log) ReadsClientIP() bool { return l.ClientIP == nil || *l.ClientIP }
 
 const (
 	minSpoolMB  = 10
@@ -178,14 +186,23 @@ func (l *Log) check(names map[string]bool) error {
 		return problem("name %q is already used", l.Name)
 	}
 	names[l.Name] = true
+	if l.Format != "" && l.Type != KindNginx {
+		return problem("format is only for type %s", KindNginx)
+	}
+	if l.Type == KindGin {
+		if l.Container == "" || l.Path != "" {
+			return problem("type %s needs a container and no path", KindGin)
+		}
+		return nil
+	}
+	if l.Container != "" {
+		return problem("container is only for type %s", KindGin)
+	}
 	if !filepath.IsAbs(l.Path) && !strings.HasPrefix(l.Path, "/") {
 		return problem("path must be absolute")
 	}
 	switch l.Type {
 	case KindCaddy:
-		if l.Format != "" {
-			return problem("format is only for type nginx")
-		}
 	case KindNginx:
 		if l.Format == "" {
 			l.Format = FormatCombined
@@ -194,7 +211,7 @@ func (l *Log) check(names map[string]bool) error {
 			return problem("format must be %s or %s", FormatCombined, FormatJSON)
 		}
 	default:
-		return problem("type must be %s or %s", KindCaddy, KindNginx)
+		return problem("type must be %s", strings.Join(LogKinds, ", "))
 	}
 	return nil
 }

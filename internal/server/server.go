@@ -67,7 +67,7 @@ func Run(ctx context.Context, c *config.Server, log *slog.Logger) (err error) {
 	ingest := &services.Ingest{Store: store, MaxAge: c.MinuteAge(), Now: time.Now}
 	reports := &services.Reports{Agents: store, Store: store, Now: time.Now, LogKinds: config.LogKinds}
 	retention := &services.Retention{Store: store, MinuteAge: c.MinuteAge(), HourAge: c.HourAge(),
-		MaxBytes: c.MaxBytes(), Now: time.Now, Log: log}
+		ErrorAge: c.ErrorAge(), MaxBytes: c.MaxBytes(), Now: time.Now, Log: log}
 
 	group, ctx := errgroup.WithContext(ctx)
 	group.Go(func() error { retention.Run(ctx); return nil })

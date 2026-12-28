@@ -14,9 +14,11 @@ const (
 	retentionEvery = 10 * time.Minute
 	// The newest data is never deleted to save space.
 	keepMinutes = 24 * time.Hour
+	keepErrors  = 24 * time.Hour
 	keepHours   = 7 * 24 * time.Hour
 	// Data deleted in one step when the database is too large.
 	minuteSlice = 24 * time.Hour
+	errorSlice  = 24 * time.Hour
 	hourSlice   = 30 * 24 * time.Hour
 )
 
@@ -25,6 +27,7 @@ type Retention struct {
 	Store     ports.RetentionStore
 	MinuteAge time.Duration
 	HourAge   time.Duration
+	ErrorAge  time.Duration
 	MaxBytes  int64
 	Now       func() time.Time
 	Log       *slog.Logger
@@ -55,6 +58,9 @@ func (s *Retention) Clean(ctx context.Context) error {
 	if err := s.Store.DeleteBefore(ctx, domain.StepHour, now.Add(-s.HourAge)); err != nil {
 		return fmt.Errorf("delete old hours: %w", err)
 	}
+	if err := s.Store.DeleteErrorsBefore(ctx, now.Add(-s.ErrorAge)); err != nil {
+		return fmt.Errorf("delete old errors: %w", err)
+	}
 	// Records older than MinuteAge are refused, so the duplicate mark of a stream that has been
 	// silent for longer protects nothing any more.
 	if err := s.Store.DeleteUnused(ctx, now, now.Add(-s.MinuteAge)); err != nil {
@@ -63,7 +69,27 @@ func (s *Retention) Clean(ctx context.Context) error {
 	return s.shrink(ctx, now)
 }
 
+// aged is one kind of data that can be deleted from its oldest end.
+type aged struct {
+	slice        time.Duration
+	keepFrom     time.Time
+	oldest       func(context.Context) (time.Time, error)
+	deleteBefore func(context.Context, time.Time) error
+}
+
+func (s *Retention) buckets(step, slice time.Duration, keepFrom time.Time) aged {
+	return aged{slice: slice, keepFrom: keepFrom,
+		oldest:       func(ctx context.Context) (time.Time, error) { return s.Store.OldestBucket(ctx, step) },
+		deleteBefore: func(ctx context.Context, before time.Time) error { return s.Store.DeleteBefore(ctx, step, before) }}
+}
+
+// shrink deletes minutes and errors from the older end first, and hours only when neither is left.
 func (s *Retention) shrink(ctx context.Context, now time.Time) error {
+	detail := []aged{
+		s.buckets(domain.StepMinute, minuteSlice, now.Add(-keepMinutes)),
+		{slice: errorSlice, keepFrom: now.Add(-keepErrors), oldest: s.Store.OldestError, deleteBefore: s.Store.DeleteErrorsBefore},
+	}
+	hours := []aged{s.buckets(domain.StepHour, hourSlice, now.Add(-keepHours))}
 	for {
 		size, err := s.Store.Shrink(ctx)
 		if err != nil {
@@ -72,9 +98,9 @@ func (s *Retention) shrink(ctx context.Context, now time.Time) error {
 		if size <= s.MaxBytes {
 			return nil
 		}
-		deleted, err := s.deleteSlice(ctx, domain.StepMinute, minuteSlice, now.Add(-keepMinutes))
+		deleted, err := deleteOldest(ctx, detail)
 		if err == nil && !deleted {
-			deleted, err = s.deleteSlice(ctx, domain.StepHour, hourSlice, now.Add(-keepHours))
+			deleted, err = deleteOldest(ctx, hours)
 		}
 		if err != nil {
 			return err
@@ -88,20 +114,28 @@ func (s *Retention) shrink(ctx context.Context, now time.Time) error {
 	}
 }
 
-// deleteSlice removes the oldest slice of one bucket width, but nothing newer than keepFrom.
-func (s *Retention) deleteSlice(ctx context.Context, step, slice time.Duration, keepFrom time.Time) (bool, error) {
-	oldest, err := s.Store.OldestBucket(ctx, step)
-	if err != nil {
-		return false, fmt.Errorf("find oldest data: %w", err)
+// deleteOldest removes one slice of the kind that has the oldest data, but nothing newer than its
+// keepFrom. It returns false when there is nothing to delete.
+func deleteOldest(ctx context.Context, kinds []aged) (bool, error) {
+	var oldest time.Time
+	var from aged
+	for _, kind := range kinds {
+		at, err := kind.oldest(ctx)
+		if err != nil {
+			return false, fmt.Errorf("find oldest data: %w", err)
+		}
+		if !at.IsZero() && at.Before(kind.keepFrom) && (oldest.IsZero() || at.Before(oldest)) {
+			oldest, from = at, kind
+		}
 	}
-	if oldest.IsZero() || !oldest.Before(keepFrom) {
+	if oldest.IsZero() {
 		return false, nil
 	}
-	before := oldest.Add(slice)
-	if before.After(keepFrom) {
-		before = keepFrom
+	before := oldest.Add(from.slice)
+	if before.After(from.keepFrom) {
+		before = from.keepFrom
 	}
-	if err := s.Store.DeleteBefore(ctx, step, before); err != nil {
+	if err := from.deleteBefore(ctx, before); err != nil {
 		return false, fmt.Errorf("delete oldest data: %w", err)
 	}
 	return true, nil

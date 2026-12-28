@@ -1,11 +1,10 @@
 import { useMemo, useState } from 'react'
-import { useSearchParams } from 'react-router-dom'
-import { getHistory, getServers, type History, type Range, ranges, type Server } from '../api.ts'
+import { getHistory, type History } from '../api.ts'
 import { LineChart, type Series } from '../charts/LineChart.tsx'
 import { peak, sum } from '../charts/scale.ts'
 import { ContainerTable } from '../components/ContainerTable.tsx'
 import { Skeleton, StaleNotice } from '../components/LoadState.tsx'
-import { ServerFindings, ServerStateLabel } from '../components/ServerHealth.tsx'
+import { ServerPage, type View } from '../components/ServerPage.tsx'
 import { byteRateUnit, byteUnit, durationUnit, percent, perSecond, plain } from '../format.ts'
 import { usePolling } from '../usePolling.ts'
 
@@ -14,79 +13,25 @@ const refresh = 30_000
 const maxLines = 4
 
 export function Metrics({ onSignedOut }: { onSignedOut: () => void }) {
-  const servers = usePolling('servers', getServers, refresh, onSignedOut)
-  if (!servers.data) return servers.failed ? <StaleNotice hasData={false} /> : <ChartSkeletons />
-  if (servers.data.servers.length === 0) {
-    return <p className="card p-6 text-sm">No servers yet. Add one with <code>gozcutelemetri add-server -name web-1</code></p>
-  }
-  return <ServerMetrics servers={servers.data.servers} now={servers.data.now} onSignedOut={onSignedOut} />
-}
-
-function ServerMetrics({ servers, now, onSignedOut }: { servers: Server[]; now: string; onSignedOut: () => void }) {
-  const [params, setParams] = useSearchParams()
-  const byName = servers.toSorted((a, b) => a.name.localeCompare(b.name))
-  const server = byName.find((s) => String(s.id) === params.get('server')) ?? byName[0]!
-  const range = ranges.find((r) => r === params.get('range')) ?? '1h'
-  const logs = server.logs
-  const source = logs.find((name) => name === params.get('source')) ?? ''
-
-  const key = `${server.id} ${range} ${source}`
-  const history = usePolling(key, (signal) => getHistory(server.id, range, source, signal), refresh, onSignedOut)
-
-  function choose(name: string, value: string) {
-    setParams((previous) => {
-      const next = new URLSearchParams(previous)
-      if (value) next.set(name, value)
-      else next.delete(name)
-      if (name === 'server') next.delete('source')
-      return next
-    }, { replace: true })
-  }
-
   return (
-    <>
-      <div className="mb-4 flex flex-wrap items-center gap-3">
-        <h1 className="sr-only">Metrics</h1>
-        <select aria-label="Server" className="control w-56 font-medium" value={server.id} onChange={(e) => choose('server', e.target.value)}>
-          {byName.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-        </select>
-        <RangePicker range={range} onChange={(r) => choose('range', r)} />
-        {logs.length > 1 && (
-          <select aria-label="Access log" className="control" value={source} onChange={(e) => choose('source', e.target.value)}>
-            <option value="">All access logs</option>
-            {logs.map((name) => <option key={name} value={name}>{name}</option>)}
-          </select>
-        )}
-        <ServerStateLabel server={server} now={now} />
-      </div>
-      <div className="mb-4 empty:hidden"><ServerFindings server={server} /></div>
-      {history.failed && <StaleNotice hasData={history.data !== null} />}
-      {server.state === 'new' ? (
-        <p className="card p-6 text-sm">No data yet. Start the agent on this server.</p>
-      ) : !history.data ? !history.failed && <ChartSkeletons /> : (
-        <div className={history.dataKey === key ? '' : 'opacity-50'}>
-          <Charts history={history.data} hasLog={logs.length > 0} />
-        </div>
-      )}
-    </>
+    <ServerPage title="Metrics" skeleton={<ChartSkeletons />} onSignedOut={onSignedOut}>
+      {(view) => <ServerMetrics view={view} onSignedOut={onSignedOut} />}
+    </ServerPage>
   )
 }
 
-function RangePicker({ range, onChange }: { range: Range; onChange: (range: Range) => void }) {
+function ServerMetrics({ view: { server, range, source }, onSignedOut }: { view: View; onSignedOut: () => void }) {
+  const key = `${server.id} ${range} ${source}`
+  const history = usePolling(key, (signal) => getHistory(server.id, range, source, signal), refresh, onSignedOut)
   return (
-    <div role="group" aria-label="Time range" className="flex rounded-md border border-line bg-surface p-0.5">
-      {ranges.map((r) => (
-        <button
-          key={r}
-          type="button"
-          aria-pressed={r === range}
-          className={`h-8 rounded px-3 text-sm ${r === range ? 'bg-ink font-medium text-surface' : 'text-quiet hover:text-ink'}`}
-          onClick={() => onChange(r)}
-        >
-          {r}
-        </button>
-      ))}
-    </div>
+    <>
+      {history.failed && <StaleNotice hasData={history.data !== null} />}
+      {!history.data ? !history.failed && <ChartSkeletons /> : (
+        <div className={history.dataKey === key ? '' : 'opacity-50'}>
+          <Charts history={history.data} hasLog={server.logs.length > 0} />
+        </div>
+      )}
+    </>
   )
 }
 

@@ -11,6 +11,9 @@ const (
 
 var Steps = []time.Duration{StepMinute, StepHour}
 
+// StepErrors is the bucket width of the errors by client and URL.
+const StepErrors = 10 * time.Minute
+
 // StatusClass groups HTTP statuses: 1 to 5 for 1xx to 5xx, 0 for anything else.
 type StatusClass int
 
@@ -81,10 +84,24 @@ type MetricTotals struct {
 	LastAt time.Time
 }
 
+// ErrorKey is one kind of failed request within a bucket of width StepErrors.
+type ErrorKey struct {
+	Start  time.Time
+	Source string
+	Status int
+	Origin
+}
+
+type ErrorTotals struct {
+	Requests    int64
+	First, Last time.Time
+}
+
 // Rollup is a batch reduced to what is stored: totals to add to each time bucket.
 type Rollup struct {
 	HTTP    map[HTTPKey]HTTPTotals
 	Latency map[LatencyKey]int64
+	Errors  map[ErrorKey]ErrorTotals
 	Metrics map[MetricKey]MetricTotals
 	// OutOfRange counts records whose own time is outside the accepted window.
 	OutOfRange int64
@@ -107,6 +124,7 @@ func BuildRollup(b *Batch, w Window) Rollup {
 	r := Rollup{
 		HTTP:    map[HTTPKey]HTTPTotals{},
 		Latency: map[LatencyKey]int64{},
+		Errors:  map[ErrorKey]ErrorTotals{},
 		Metrics: map[MetricKey]MetricTotals{},
 	}
 	for i := range b.Requests {
@@ -145,6 +163,22 @@ func (r *Rollup) addRequest(q *HTTPRequest) {
 			r.Latency[LatencyKey{Bucket: bucket, Source: q.Source, Bound: latencyBucket(*q.Duration)}]++
 		}
 	}
+	if IsError(q.Status) {
+		r.addError(q)
+	}
+}
+
+func (r *Rollup) addError(q *HTTPRequest) {
+	key := ErrorKey{Start: BucketAt(q.Time, StepErrors).Start, Source: q.Source, Status: q.Status, Origin: q.Origin}
+	totals := r.Errors[key]
+	if totals.Requests == 0 || q.Time.Before(totals.First) {
+		totals.First = q.Time
+	}
+	if q.Time.After(totals.Last) {
+		totals.Last = q.Time
+	}
+	totals.Requests++
+	r.Errors[key] = totals
 }
 
 func (r *Rollup) addMetric(m *MetricSample) {

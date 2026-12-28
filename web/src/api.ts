@@ -58,6 +58,48 @@ export interface History {
   metrics: { name: string; label: string; values: Values }[]
 }
 
+export interface ErrorCount {
+  requests: number
+  /** The most frequent one first. */
+  statuses: { status: number; requests: number }[]
+  first_at: string
+  last_at: string
+}
+
+/** The items with the most errors; total counts the others too. */
+export interface ErrorList<T> {
+  total: number
+  items: T[]
+}
+
+export interface ErrorClient extends ErrorCount {
+  /** null when the log does not contain it, and for others: clients over the limit of the server. */
+  address: string | null
+  others: boolean
+  /** null when the log does not contain them. */
+  urls: number | null
+  more_urls: boolean
+}
+
+export interface ErrorURL extends ErrorCount {
+  /** null when the log does not contain it, and for others: URLs over the limit of the server. */
+  url: { method: string; host: string; path: string } | null
+  others: boolean
+  /** null when the log does not contain them. */
+  clients: number | null
+  more_clients: boolean
+}
+
+/** Empty texts select everything. Method, host and path belong together. */
+export interface ErrorFilter {
+  source: string
+  class: '' | '4' | '5'
+  client: string
+  method: string
+  host: string
+  path: string
+}
+
 export type Range = '1h' | '6h' | '24h' | '7d' | '30d'
 export const ranges: Range[] = ['1h', '6h', '24h', '7d', '30d']
 
@@ -106,4 +148,11 @@ export async function getHistory(id: number, range: Range, source: string, signa
   const query = new URLSearchParams({ range })
   if (source) query.set('source', source)
   return (await request(`/api/servers/${id}/metrics?${query}`, { signal })).json()
+}
+
+export async function getErrors(
+  id: number, range: Range, filter: ErrorFilter, signal: AbortSignal,
+): Promise<{ clients: ErrorList<ErrorClient>; urls: ErrorList<ErrorURL> }> {
+  const query = new URLSearchParams({ range, ...filter })
+  return (await request(`/api/servers/${id}/errors?${query}`, { signal })).json()
 }

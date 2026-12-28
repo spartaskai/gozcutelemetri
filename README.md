@@ -2,13 +2,13 @@
 
 Metrics and access-log statistics for your servers, in one small program with a web panel.
 
-An agent on each server reads the access logs of Caddy or nginx and measures the host and its Docker
-containers. It sends the results to one server, which stores them in a single SQLite file and shows
-them. gozcutelemetri watches and explains; it never blocks traffic and never changes anything on a
-monitored server.
+An agent on each server reads the requests that Caddy, nginx or Gin log, and measures the host and its
+Docker containers. It sends the results to one server, which stores them in a single SQLite file and
+shows them. gozcutelemetri watches and explains; it never blocks traffic and never changes anything on
+a monitored server.
 
-**Status: 0.1, early.** Metrics work. Attack detection, which is the goal of the project, is not part
-of this version.
+**Status: early.** Metrics and the list of failed requests work. Attack detection, which is the goal of
+the project, is not part of this version.
 
 ## What it shows
 
@@ -16,6 +16,8 @@ of this version.
   p95 response time. Servers with a problem come first. Data that was lost or is late is shown there too.
 - **Metrics:** the same values over 1 hour to 30 days, 4xx and 5xx answers, network, load, and CPU and
   memory of each container. Missing data is a gap, not a zero.
+- **Errors:** which clients got 4xx and 5xx answers, and for which URLs. Choose a client to see its URLs, or
+  a URL to see its clients.
 
 ## Requirements
 
@@ -49,7 +51,7 @@ ssh -L 8470:127.0.0.1:8470 you@your-server
 ```
 
 To update, run `docker compose pull` and `docker compose up -d`. To stay on one version, write for example
-`GOZCUTELEMETRI_VERSION=0.1.0` to `deploy/.env`.
+`GOZCUTELEMETRI_VERSION=0.2.0` to `deploy/.env`.
 
 ### Access logs
 
@@ -71,14 +73,35 @@ example.com {
 The two `roll_` lines limit the disk space of the log. The agent needs only the lines it has not read
 yet, so a few old files are enough.
 
-**nginx** works with its predefined `combined` format, which has no response times. To get them, add a
-format and use `format: json` in `agent.yaml`:
+If another proxy stands in front of Caddy, add it to `trusted_proxies` in Caddy's global options. Otherwise
+every client has the address of that proxy.
+
+**nginx** works with its predefined `combined` format, which has no response times and no host names. To
+get them, add a format and use `format: json` in `agent.yaml`:
 
 ```nginx
 log_format gozcutelemetri escape=json
-  '{"time":"$time_iso8601","status":$status,"bytes":$body_bytes_sent,"duration":$request_time}';
+  '{"time":"$time_iso8601","status":$status,"bytes":$body_bytes_sent,"duration":$request_time,'
+  '"client":"$remote_addr","method":"$request_method","host":"$host","uri":"$request_uri"}';
 access_log /var/log/nginx/metrics.log gozcutelemetri;
 ```
+
+Without the second line of the format, errors are counted but have no client and no URL.
+
+**Gin**, the Go web framework, writes its requests to the output of its container, so no log file and no
+mount is needed. Name the container in `agent.yaml`:
+
+```yaml
+logs:
+  - name: api
+    type: gin
+    container: myapp-api-1 # see "docker ps"
+```
+
+The agent finds the container again after an update. It passes over the other lines of the program. The
+container must use the log driver `json-file`, which is Docker's default. Requests that a web server in front answers itself are not in
+this log, and neither are host names. The client addresses are right only if the program trusts the proxies
+in front of it (`SetTrustedProxies`).
 
 By default the agent starts at the end of an existing log. It follows rotation by renaming (Caddy,
 logrotate) and by `copytruncate`, and catches up with rotated and gzip-compressed logs after a stop.
@@ -128,9 +151,10 @@ server:
 spool:                 # batches that wait for the server
   dir: /var/lib/gozcutelemetri/spool
   max_size_mb: 256
-logs: []               # each with name, type (caddy, nginx), path, and optionally:
+logs: []               # each with name, type (caddy, nginx, gin), path (gin: container), and optionally:
                        #   format: combined or json (nginx only)
                        #   from_start: true to read an existing log from its beginning
+                       #   client_ip: false to leave out the addresses of clients that got an error
 host:
   enabled: true
   interval: 10s
@@ -142,7 +166,7 @@ containers:
   enabled: false
   interval: 10s
   cgroup_path: /sys/fs/cgroup
-  docker_path: /var/lib/docker/containers
+  docker_path: /var/lib/docker/containers # also for logs of type gin
 ```
 
 ```yaml
@@ -160,16 +184,19 @@ panel:
 retention:
   minute_days: 30      # one-minute values
   hour_days: 365       # one-hour values
+  error_days: 30       # clients and URLs of failed requests
   max_size_mb: 1024    # the oldest data is deleted first; the last 24 hours always stay
 ```
 
 ## Data and privacy
 
-- **Stored:** counts per minute and hour. Single requests are not stored.
-- **Not sent:** the agent reads time, status, size and duration of a request. Client addresses, paths and
-  user agents never leave the monitored server.
+- **Stored:** counts per minute and hour. For requests answered with 4xx or 5xx also client address, method,
+  host and path, counted per 10 minutes and deleted after `error_days`.
+- **Not sent:** query strings and user agents, and addresses and paths of requests without an error. With
+  `client_ip: false` no client address leaves the monitored server.
 - **Containers:** names come from Docker's description files, which also hold the environment variables of
-  the containers. The agent uses only the name. It does not use the Docker socket.
+  the containers. The agent uses only the name. It does not use the Docker socket. It reads the output of
+  the containers named under `logs` only, and sends nothing but the requests in it.
 - **Access to the host:** in the Compose file, the agent runs as root without capabilities except
   `DAC_READ_SEARCH`, which allows reading files of other users. It sees only the mounted paths, read-only.
 
@@ -187,6 +214,10 @@ Records older than `minute_days` or more than 10 minutes in the future are refus
 - Network traffic is read from the interfaces of the IPv4 default route.
 - Podman, containerd without Docker, and rootless Docker are not supported.
 - p50 and p95 are estimates from a histogram with fixed steps from 1 ms to 10 s.
+- Errors are listed for up to 100 combinations of URL and status per client, and 1,000 per server, in 10
+  minutes. What is over these limits is counted under "Other URLs" and "Other clients".
+- In the output of a container, every line that begins with `[GIN] ` counts as a request. A program that
+  prints texts of its clients with line breaks lets them write such lines.
 - One password for the panel, without a second factor.
 
 ## Development

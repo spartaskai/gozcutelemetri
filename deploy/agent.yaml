@@ -9,7 +9,8 @@ server:
 spool:
   dir: /spool
 
-# Remove the # in front of the logs you have, here and in compose.yaml.
+# Remove the # in front of the logs you have, here and in compose.yaml. For requests that were answered
+# with an error, the client's address is sent too; "client_ip: false" in a log leaves it out.
 logs:
   # - name: caddy
   #   type: caddy
@@ -18,6 +19,9 @@ logs:
   #   type: nginx
   #   format: combined
   #   path: /logs/nginx/access.log
+  # - name: api
+  #   type: gin # requests in the output of a container
+  #   container: myapp-api-1
 
 host:
   proc_path: /host/proc

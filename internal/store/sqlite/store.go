@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"modernc.org/sqlite"
@@ -52,6 +53,11 @@ func Open(ctx context.Context, path string) (*Store, error) {
 		return nil, err
 	}
 	write.SetMaxOpenConns(1)
+	// Large queries need temporary files, and in a container only the data directory is writable. The
+	// setting is valid for the whole process and must not change while other connections are in use.
+	if _, err := write.ExecContext(ctx, "PRAGMA temp_store_directory = "+quote(filepath.Dir(path))); err != nil {
+		return nil, errors.Join(fmt.Errorf("set the directory for temporary files: %w", err), write.Close())
+	}
 	if err := migrate(ctx, write); err != nil {
 		return nil, errors.Join(err, write.Close())
 	}
@@ -83,6 +89,9 @@ func open(path string, pragmas ...string) (*sql.DB, error) {
 	}
 	return db, nil
 }
+
+// quote writes a text for a pragma, which takes no parameters.
+func quote(text string) string { return "'" + strings.ReplaceAll(text, "'", "''") + "'" }
 
 func migrate(ctx context.Context, db *sql.DB) error {
 	_, err := db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS schema_migrations (

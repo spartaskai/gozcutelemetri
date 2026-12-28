@@ -1,5 +1,5 @@
-// Package container measures Docker containers from the kernel's control groups (cgroup v2). It does
-// not talk to Docker: access to its socket would give the agent control over the host.
+// Package container measures Docker containers from the kernel's control groups (cgroup v2) and reads
+// their logs. It does not talk to Docker: access to its socket would give the agent control over the host.
 package container
 
 import (
@@ -123,10 +123,22 @@ func (r *Reader) measure(g group, now time.Time) ([]domain.MetricSample, error) 
 	return samples, nil
 }
 
-// name reads only the name from Docker's description of a container. The same file holds the
-// container's environment variables, so its content must never be passed on or logged.
+// name returns the label of a container.
 func (r *Reader) name(id string) (string, error) {
-	file, err := os.Open(filepath.Join(r.dockerDir, id, "config.v2.json"))
+	name, err := readName(r.dockerDir, id)
+	if err != nil {
+		return "", err
+	}
+	if name == "" {
+		return id[:shortIDLength], nil
+	}
+	return domain.Truncate(name, domain.MaxLabelLength), nil
+}
+
+// readName reads only the name from Docker's description of a container. The same file holds the
+// container's environment variables, so its content must never be passed on or logged.
+func readName(dockerDir, id string) (string, error) {
+	file, err := os.Open(filepath.Join(dockerDir, id, "config.v2.json"))
 	if err != nil {
 		return "", fmt.Errorf("read name of container %s: %w", id[:shortIDLength], err)
 	}
@@ -135,11 +147,7 @@ func (r *Reader) name(id string) (string, error) {
 	if err := json.NewDecoder(file).Decode(&config); err != nil {
 		return "", fmt.Errorf("read name of container %s: the description is not valid JSON", id[:shortIDLength])
 	}
-	name := strings.TrimPrefix(config.Name, "/")
-	if name == "" {
-		return id[:shortIDLength], nil
-	}
-	return domain.Truncate(name, domain.MaxLabelLength), nil
+	return strings.TrimPrefix(config.Name, "/"), nil
 }
 
 // memoryUsed counts like "docker stats": without file cache that the kernel can drop.

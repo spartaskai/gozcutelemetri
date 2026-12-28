@@ -29,8 +29,7 @@ var (
 	ErrInvalid      = errors.New("invalid")
 )
 
-// HTTPRequest is one finished request, whatever proxy logged it. It carries only what the server
-// uses today; the readers do not pass on addresses, paths or user agents.
+// HTTPRequest is one finished request, whatever proxy logged it. It carries only what the server uses.
 type HTTPRequest struct {
 	Time   time.Time `json:"t"`
 	Source string    `json:"src"`
@@ -38,6 +37,8 @@ type HTTPRequest struct {
 	Bytes  int64     `json:"by"`
 	// Duration is nil when the log format does not contain it. It is never reported as zero then.
 	Duration *time.Duration `json:"du,omitempty"`
+	// Origin leaves the monitored server only for requests that were answered with an error.
+	Origin Origin `json:"or,omitzero"`
 }
 
 // MetricName identifies a measurement; the unit is part of its definition.
@@ -159,6 +160,9 @@ func (r *HTTPRequest) validate() error {
 	}
 	if r.Bytes < 0 || (r.Duration != nil && *r.Duration < 0) {
 		return fmt.Errorf("%w: negative value", ErrInvalid)
+	}
+	if !r.Origin.valid() {
+		return fmt.Errorf("%w: origin", ErrInvalid)
 	}
 	return nil
 }

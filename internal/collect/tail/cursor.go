@@ -15,9 +15,9 @@ import (
 
 const (
 	bufferSize = 128 << 10
-	maxLine    = 64 << 10 // longer lines are skipped; request paths are chosen by the client
-	maxLines   = 500      // lines handed over at once
-	headSize   = 1 << 10  // bytes that identify a file
+	maxLine    = 100 << 10 // longer lines are skipped; Docker's longest entry fits, 16 KiB escaped sixfold
+	maxLines   = 500       // lines handed over at once
+	headSize   = 1 << 10   // bytes that identify a file
 )
 
 // cursor is the read position inside one file.

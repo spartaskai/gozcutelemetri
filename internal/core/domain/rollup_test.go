@@ -47,6 +47,30 @@ func TestRequestsAreCountedInTheMinuteAndHourTheyHappened(t *testing.T) {
 	}
 }
 
+func TestErrorsAreCountedByClientAndURL(t *testing.T) {
+	origin := Origin{Client: "192.0.2.1", Method: "GET", Path: "/x"}
+	b := &Batch{Requests: []HTTPRequest{
+		{Time: noon.Add(9 * time.Minute), Source: "web", Status: 404, Origin: origin},
+		{Time: noon, Source: "web", Status: 404, Origin: origin},
+		{Time: noon, Source: "web", Status: 401, Origin: origin},
+		{Time: noon, Source: "web", Status: 503},
+		{Time: noon.Add(10 * time.Minute), Source: "web", Status: 404, Origin: origin},
+		{Time: noon, Source: "web", Status: 200, Origin: origin},
+		{Time: noon.AddDate(0, 0, -2), Source: "web", Status: 404, Origin: origin},
+	}}
+	got := BuildRollup(b, anyTime()).Errors
+	want := ErrorTotals{Requests: 2, First: noon, Last: noon.Add(9 * time.Minute)}
+	if totals := got[ErrorKey{noon, "web", 404, origin}]; totals != want {
+		t.Errorf("got %+v, want %+v", totals, want)
+	}
+	if totals := got[ErrorKey{noon, "web", 503, Origin{}}]; totals.Requests != 1 {
+		t.Errorf("an error of unknown origin: got %+v", totals)
+	}
+	if len(got) != 4 {
+		t.Errorf("got %d totals, want 4: %+v", len(got), got)
+	}
+}
+
 func TestAMissingDurationIsNotCountedAsFast(t *testing.T) {
 	b := &Batch{Requests: []HTTPRequest{
 		{Time: noon, Source: "web", Status: 200},

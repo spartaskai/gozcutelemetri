@@ -341,6 +341,45 @@ func TestALogThatIsGoneIsAnError(t *testing.T) {
 	})
 }
 
+// A container that is created again has its log in another place. The old one is removed at once.
+func TestALogThatMovesIsReadFromItsStart(t *testing.T) {
+	needsRename(t)
+	bubble(t, false, func(t *testing.T, r *reader) {
+		dir, name := filepath.Dir(r.path), "first.log"
+		tailer := &Tailer{Locate: func() (string, error) { return filepath.Join(dir, name), nil }, Log: slog.New(slog.DiscardHandler)}
+		run := func(ctx context.Context) error {
+			return tailer.Run(ctx, r.last, func(_ context.Context, c Chunk) error {
+				for _, line := range c.Lines {
+					r.lines = append(r.lines, string(line))
+				}
+				r.last = &c.Next
+				return nil
+			})
+		}
+		r.write(name, "old\n")
+		done := make(chan error, 1)
+		go func() { done <- run(t.Context()) }()
+		r.settle()
+		r.write(name, "one\n")
+		r.write(name, "two\n")
+		if err := os.Remove(filepath.Join(dir, name)); err != nil {
+			t.Fatal(err)
+		}
+		r.write("second.log", "three\n")
+		name = "second.log"
+		if err := <-done; err == nil || !strings.Contains(err.Error(), "is gone") {
+			t.Fatalf("got %v", err)
+		}
+		r.write(name, "four\n")
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		if err := run(ctx); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("got %v", err)
+		}
+		r.want(0, "one", "two", "three", "four")
+	})
+}
+
 func TestALogThatAppearsLaterIsReadFromItsStart(t *testing.T) {
 	bubble(t, false, func(t *testing.T, r *reader) {
 		tailer := &Tailer{Path: r.path, Log: slog.New(slog.DiscardHandler)}

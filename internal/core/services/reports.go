@@ -18,6 +18,8 @@ const (
 	settle = 10 * time.Second
 	// latestWithin is the age up to which a sample is shown as the current value.
 	latestWithin = 3 * time.Minute
+	// errorItems is the length of the lists of clients and URLs.
+	errorItems = 100
 )
 
 // ServerState says whether a monitored server is reporting.
@@ -195,4 +197,29 @@ func (s *Reports) History(ctx context.Context, agentID int64, rangeName, source 
 		return nil, fmt.Errorf("read metrics: %w", err)
 	}
 	return h, nil
+}
+
+// Errors is everything the errors page shows for one server and range.
+type Errors struct {
+	Clients ports.ErrorClients
+	URLs    ports.ErrorURLs
+}
+
+// Errors returns who got errors and for what. It returns domain.ErrInvalid for an unknown range. Since
+// and Limit of the filter are set here.
+func (s *Reports) Errors(ctx context.Context, agentID int64, rangeName string, f ports.ErrorFilter) (*Errors, error) {
+	r, ok := Ranges[rangeName]
+	if !ok {
+		return nil, fmt.Errorf("%w: unknown time range", domain.ErrInvalid)
+	}
+	f.Since, f.Limit = domain.BucketAt(s.Now().Add(-r.Length), domain.StepErrors).Start, errorItems
+	var e Errors
+	var err error
+	if e.Clients, err = s.Store.ErrorClients(ctx, agentID, f); err != nil {
+		return nil, fmt.Errorf("read clients with errors: %w", err)
+	}
+	if e.URLs, err = s.Store.ErrorURLs(ctx, agentID, f); err != nil {
+		return nil, fmt.Errorf("read URLs with errors: %w", err)
+	}
+	return &e, nil
 }

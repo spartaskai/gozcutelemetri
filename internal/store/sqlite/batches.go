@@ -69,6 +69,9 @@ func addTotals(ctx context.Context, tx *sql.Tx, agentID int64, r domain.Rollup) 
 	if err := addLatency(ctx, tx, agentID, r.Latency); err != nil {
 		return 0, fmt.Errorf("add latency: %w", err)
 	}
+	if err := addErrors(ctx, tx, agentID, r.Errors); err != nil {
+		return 0, fmt.Errorf("add errors: %w", err)
+	}
 	if refused, err = addMetrics(ctx, tx, agentID, r.Metrics); err != nil {
 		return 0, fmt.Errorf("add metrics: %w", err)
 	}

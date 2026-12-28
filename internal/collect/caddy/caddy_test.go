@@ -3,6 +3,8 @@ package caddy
 import (
 	"testing"
 	"time"
+
+	"github.com/spartaskai/gozcutelemetri/internal/core/domain"
 )
 
 // line is an entry as Caddy 2 writes it, shortened to the parts that matter and one that does not.
@@ -21,6 +23,17 @@ func TestParse(t *testing.T) {
 	}
 	if r.Duration == nil || *r.Duration != 12500*time.Microsecond {
 		t.Errorf("duration: got %v", r.Duration)
+	}
+	if want := (domain.Origin{Client: "192.0.2.1", Method: "GET", Path: "/a"}); r.Origin != want {
+		t.Errorf("origin: got %+v, want %+v", r.Origin, want)
+	}
+}
+
+func TestTheVisitorBehindATrustedProxyIsTheClient(t *testing.T) {
+	r, ok, err := Parser{}.Parse([]byte(`{"logger":"http.log.access","ts":1,"status":401,"request":{"remote_ip":"192.0.2.1","client_ip":"198.51.100.7",` +
+		`"method":"POST","host":"www.example.com","uri":"/login?next=%2F"}}`))
+	if want := (domain.Origin{Client: "198.51.100.7", Method: "POST", Host: "www.example.com", Path: "/login"}); err != nil || !ok || r.Origin != want {
+		t.Errorf("got %+v, %t, %v, want %+v", r.Origin, ok, err, want)
 	}
 }
 

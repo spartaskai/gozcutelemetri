@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io/fs"
 	"log/slog"
+	"math/rand/v2"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -132,6 +133,14 @@ func (*fakePanel) History(_ context.Context, _ int64, name, _ string) (*services
 	return &services.History{Times: []time.Time{time.Unix(60, 0)}, Point: time.Minute}, nil
 }
 
+func (*fakePanel) Errors(_ context.Context, _ int64, name string, f ports.ErrorFilter) (*services.Errors, error) {
+	want := ports.ErrorFilter{Source: "web", Class: domain.ClassClientError, Client: "192.0.2.1", URL: ports.URL{Method: "GET", Host: "a.example", Path: "/x&y"}}
+	if name != "1h" || f != want {
+		return nil, domain.ErrInvalid
+	}
+	return &services.Errors{}, nil
+}
+
 func newTestPanel(files fs.FS, o PanelOptions) http.Handler {
 	f := &fakePanel{}
 	return NewPanel(f, f, files, o, silent)
@@ -158,7 +167,8 @@ func do(h http.Handler, c call) *httptest.ResponseRecorder {
 
 func TestPanelSession(t *testing.T) {
 	h := newTestPanel(fstest.MapFS{}, PanelOptions{SecureCookie: true})
-	for _, path := range []string{"/api/session", "/api/servers", "/api/servers/1/metrics?range=1h"} {
+	const filtered = "&source=web&class=4&client=192.0.2.1&method=GET&host=a.example&path=%2Fx%26y"
+	for _, path := range []string{"/api/session", "/api/servers", "/api/servers/1/metrics?range=1h", "/api/servers/1/errors?range=1h" + filtered} {
 		if w := do(h, call{method: "GET", path: path}); w.Code != 401 || strings.Contains(w.Body.String(), "web-1") {
 			t.Errorf("%s without a session: %d %s", path, w.Code, w.Body)
 		}
@@ -177,6 +187,8 @@ func TestPanelSession(t *testing.T) {
 	for path, status := range map[string]int{
 		"/api/servers": 200, "/api/servers/1/metrics?range=1h": 200, "/api/servers/1/metrics?range=9h": 400,
 		"/api/servers/x/metrics?range=1h": 404, "/api/unknown": 404,
+		"/api/servers/1/errors?range=1h" + filtered: 200, "/api/servers/1/errors?range=9h" + filtered: 400,
+		"/api/servers/1/errors?range=1h&class=2": 400, "/api/servers/x/errors?range=1h": 404,
 	} {
 		if w := do(h, call{method: "GET", path: path, cookie: cookie}); w.Code != status {
 			t.Errorf("%s: %d, want %d", path, w.Code, status)
@@ -275,5 +287,59 @@ func TestHistoryShowsGapsAsNull(t *testing.T) {
 		`"metrics":[{"name":"host.disk.used","label":"/","values":[5,null,null,null,null]},{"name":"host.disk.used","label":"/data","values":[null,null,null,null,6]}]}`
 	if string(got) != want {
 		t.Errorf("got  %s\nwant %s", got, want)
+	}
+}
+
+func TestErrorsShowMissingTextsAsNull(t *testing.T) {
+	at := time.Unix(60, 0).UTC()
+	count := ports.ErrorCount{Requests: 3, Statuses: []ports.StatusCount{{Status: 404, Requests: 3}}, First: at, Last: at}
+	got, err := json.Marshal(errorsView(&services.Errors{
+		Clients: ports.ErrorClients{Total: 9, Items: []ports.ErrorClient{{ErrorCount: count, Address: "192.0.2.1", URLs: 2, MoreURLs: true}, {ErrorCount: count, Others: true}}},
+		URLs:    ports.ErrorURLs{Total: 1, Items: []ports.ErrorURL{{ErrorCount: count}, {ErrorCount: count, URL: ports.URL{Path: "/x"}, Clients: 1}}},
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const shared = `{"requests":3,"statuses":[{"status":404,"requests":3}],"first_at":"1970-01-01T00:01:00Z","last_at":"1970-01-01T00:01:00Z",`
+	want := `{"clients":{"total":9,"items":[` + shared + `"address":"192.0.2.1","others":false,"urls":2,"more_urls":true},` +
+		shared + `"address":null,"others":true,"urls":null,"more_urls":false}]},` +
+		`"urls":{"total":1,"items":[` + shared + `"url":null,"others":false,"clients":null,"more_clients":false},` +
+		shared + `"url":{"method":"","host":"","path":"/x"},"others":false,"clients":1,"more_clients":false}]}}`
+	if string(got) != want {
+		t.Errorf("got  %s\nwant %s", got, want)
+	}
+}
+
+// A batch that is too large is refused and lost, and clients of the monitored server choose the paths.
+func TestTheLargestBatchOfErrorsIsAccepted(t *testing.T) {
+	random := rand.New(rand.NewPCG(1, 2))
+	text := func(characters string, n int) string {
+		b := make([]byte, n)
+		for i := range b {
+			b[i] = characters[random.IntN(len(characters))]
+		}
+		return string(b)
+	}
+	const printable = "!\"#$%&'()*+,-./0123456789:;<=>@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~"
+	for name, characters := range map[string]string{"random": printable, "escaped by JSON": `<>&"\`} {
+		b := domain.Batch{Protocol: domain.ProtocolVersion, Stream: "s", Seq: 1}
+		for range domain.MaxRequestsPerBatch {
+			b.Requests = append(b.Requests, domain.HTTPRequest{Time: time.Unix(1, 1), Source: text(characters, domain.MaxNameLength), Status: 404,
+				Origin: domain.NewOrigin("2001:db8:1111:2222:3333:4444:5555:6666", text(characters, 99), text(characters, 999), text(characters, 999))})
+		}
+		body, err := json.Marshal(b)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := b.Validate(); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		f := &fakeIngest{}
+		w := do(NewIngest(f, f, silent), call{method: "POST", path: transport.IngestPath, body: string(zipped(t, body)),
+			header: map[string]string{"Authorization": "Bearer good", "Content-Encoding": "gzip"}})
+		if w.Code != 204 || len(f.stored) != 1 {
+			t.Errorf("%s: %d bytes, %d", name, len(body), w.Code)
+		}
+		t.Logf("%s: %d bytes, %d compressed", name, len(body), len(zipped(t, body)))
 	}
 }

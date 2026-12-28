@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/spartaskai/gozcutelemetri/internal/core/domain"
+	"github.com/spartaskai/gozcutelemetri/internal/core/ports"
 	"github.com/spartaskai/gozcutelemetri/internal/core/services"
 )
 
@@ -36,7 +37,11 @@ type PanelAccess interface {
 type PanelReports interface {
 	Overview(ctx context.Context) ([]services.ServerStatus, error)
 	History(ctx context.Context, agentID int64, rangeName, source string) (*services.History, error)
+	Errors(ctx context.Context, agentID int64, rangeName string, f ports.ErrorFilter) (*services.Errors, error)
 }
+
+// errorClasses are the values of the parameter "class".
+var errorClasses = map[string]domain.StatusClass{"": 0, "4": domain.ClassClientError, "5": domain.ClassServerError}
 
 // Panel is the handler for people.
 type Panel struct {
@@ -66,6 +71,7 @@ func NewPanel(access PanelAccess, reports PanelReports, files fs.FS, options Pan
 	mux.HandleFunc("DELETE /api/session", h.signedIn(h.signOut))
 	mux.HandleFunc("GET /api/servers", h.signedIn(h.servers))
 	mux.HandleFunc("GET /api/servers/{id}/metrics", h.signedIn(h.metrics))
+	mux.HandleFunc("GET /api/servers/{id}/errors", h.signedIn(h.errors))
 	mux.HandleFunc("GET /api/", func(w http.ResponseWriter, _ *http.Request) { writeError(w, http.StatusNotFound, "not_found") })
 	mux.HandleFunc("GET /", h.page)
 	return headers(http.NewCrossOriginProtection().Handler(mux))
@@ -168,15 +174,41 @@ func (h *Panel) metrics(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	history, err := h.reports.History(r.Context(), id, r.URL.Query().Get("range"), r.URL.Query().Get("source"))
+	if err != nil {
+		h.refuse(w, r, err)
+		return
+	}
+	h.writeJSON(w, historyView(history))
+}
+
+func (h *Panel) errors(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "not_found")
+		return
+	}
+	q := r.URL.Query()
+	class, ok := errorClasses[q.Get("class")]
+	if !ok {
+		writeError(w, http.StatusBadRequest, "invalid_request")
+		return
+	}
+	found, err := h.reports.Errors(r.Context(), id, q.Get("range"), ports.ErrorFilter{Source: q.Get("source"), Class: class,
+		Client: q.Get("client"), URL: ports.URL{Method: q.Get("method"), Host: q.Get("host"), Path: q.Get("path")}})
+	if err != nil {
+		h.refuse(w, r, err)
+		return
+	}
+	h.writeJSON(w, errorsView(found))
+}
+
+// refuse answers a question that could not be answered.
+func (h *Panel) refuse(w http.ResponseWriter, r *http.Request, err error) {
 	if errors.Is(err, domain.ErrInvalid) {
 		writeError(w, http.StatusBadRequest, "invalid_request")
 		return
 	}
-	if err != nil {
-		h.fail(w, r, err)
-		return
-	}
-	h.writeJSON(w, historyView(history))
+	h.fail(w, r, err)
 }
 
 // page serves the built files. Every other path is a page of the single-page app.

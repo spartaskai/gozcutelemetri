@@ -11,6 +11,7 @@ import (
 	"github.com/spartaskai/gozcutelemetri/internal/collect/accesslog"
 	"github.com/spartaskai/gozcutelemetri/internal/collect/caddy"
 	"github.com/spartaskai/gozcutelemetri/internal/collect/container"
+	"github.com/spartaskai/gozcutelemetri/internal/collect/gin"
 	"github.com/spartaskai/gozcutelemetri/internal/collect/host"
 	"github.com/spartaskai/gozcutelemetri/internal/collect/nginx"
 	"github.com/spartaskai/gozcutelemetri/internal/collect/sample"
@@ -51,9 +52,12 @@ func runAgent(ctx context.Context, c *config.Agent, log *slog.Logger) (err error
 func newCollectors(c *config.Agent, log *slog.Logger) ([]ports.Collector, error) {
 	var collectors []ports.Collector
 	for _, l := range c.Logs {
+		follower := &tail.Tailer{Path: l.Path, FromStart: l.FromStart, Log: log}
+		if l.Container != "" {
+			follower.Locate = func() (string, error) { return container.LogPath(c.Containers.DockerPath, l.Container) }
+		}
 		collectors = append(collectors, &accesslog.Collector{
-			SourceName: l.Name, SourceKind: l.Type, Parser: parserFor(l),
-			Tailer: &tail.Tailer{Path: l.Path, FromStart: l.FromStart, Log: log},
+			SourceName: l.Name, SourceKind: l.Type, Parser: parserFor(l), HideClients: !l.ReadsClientIP(), Tailer: follower,
 		})
 	}
 	if c.Host.Enabled {
@@ -84,6 +88,8 @@ func parserFor(l config.Log) accesslog.Parser {
 	switch {
 	case l.Type == config.KindCaddy:
 		return caddy.Parser{}
+	case l.Type == config.KindGin:
+		return &container.LogParser{Lines: gin.Parser{}}
 	case l.Format == config.FormatJSON:
 		return nginx.JSON{}
 	default:

@@ -61,7 +61,7 @@ func (t *Tailer) drainRotated(ctx context.Context, current *os.File, p ports.Pos
 		}
 		return nil
 	}
-	t.Log.Warn("the rotated log is no longer there; lines written before the rotation may be missing", "path", t.Path)
+	t.Log.Warn("the log is a new one and the old one is no longer there; lines written in between may be missing", "path", t.Path)
 	return nil
 }
 

@@ -262,3 +262,95 @@ func latencyViews(h *services.History, index map[int64]int) (p50, p95 []*float64
 	}
 	return p50, p95
 }
+
+type errorsJSON struct {
+	Clients errorClientsView `json:"clients"`
+	URLs    errorURLsView    `json:"urls"`
+}
+
+// The lists hold the items with the most errors; Total counts the others too.
+type errorClientsView struct {
+	Total int64             `json:"total"`
+	Items []errorClientView `json:"items"`
+}
+
+type errorURLsView struct {
+	Total int64          `json:"total"`
+	Items []errorURLView `json:"items"`
+}
+
+type errorCountView struct {
+	Requests int64        `json:"requests"`
+	Statuses []statusView `json:"statuses"` // the most frequent one first
+	FirstAt  time.Time    `json:"first_at"`
+	LastAt   time.Time    `json:"last_at"`
+}
+
+type statusView struct {
+	Status   int   `json:"status"`
+	Requests int64 `json:"requests"`
+}
+
+type errorClientView struct {
+	errorCountView
+	// Address is null when the log does not contain it, and for Others: clients over the limit.
+	Address *string `json:"address"`
+	Others  bool    `json:"others"`
+	// URLs is null when the log does not contain them.
+	URLs     *int64 `json:"urls"`
+	MoreURLs bool   `json:"more_urls"`
+}
+
+type errorURLView struct {
+	errorCountView
+	// URL is null when the log does not contain it, and for Others: URLs over the limit.
+	URL    *urlView `json:"url"`
+	Others bool     `json:"others"`
+	// Clients is null when the log does not contain them.
+	Clients     *int64 `json:"clients"`
+	MoreClients bool   `json:"more_clients"`
+}
+
+type urlView struct {
+	Method string `json:"method"`
+	Host   string `json:"host"`
+	Path   string `json:"path"`
+}
+
+func errorsView(e *services.Errors) errorsJSON {
+	v := errorsJSON{
+		Clients: errorClientsView{Total: e.Clients.Total, Items: make([]errorClientView, 0, len(e.Clients.Items))},
+		URLs:    errorURLsView{Total: e.URLs.Total, Items: make([]errorURLView, 0, len(e.URLs.Items))},
+	}
+	for _, c := range e.Clients.Items {
+		item := errorClientView{errorCountView: errorCountItem(c.ErrorCount), Others: c.Others, URLs: known(c.URLs), MoreURLs: c.MoreURLs}
+		if c.Address != "" {
+			item.Address = &c.Address
+		}
+		v.Clients.Items = append(v.Clients.Items, item)
+	}
+	for _, u := range e.URLs.Items {
+		item := errorURLView{errorCountView: errorCountItem(u.ErrorCount), Others: u.Others, Clients: known(u.Clients), MoreClients: u.MoreClients}
+		if u.Path != "" {
+			item.URL = &urlView{Method: u.Method, Host: u.Host, Path: u.Path}
+		}
+		v.URLs.Items = append(v.URLs.Items, item)
+	}
+	return v
+}
+
+// known returns nil for zero: every request has a client and a URL, so none means that none is known.
+func known(n int64) *int64 {
+	if n == 0 {
+		return nil
+	}
+	return &n
+}
+
+func errorCountItem(c ports.ErrorCount) errorCountView {
+	v := errorCountView{Requests: c.Requests, Statuses: make([]statusView, 0, len(c.Statuses)), FirstAt: c.First, LastAt: c.Last}
+	for _, s := range c.Statuses {
+		v.Statuses = append(v.Statuses, statusView(s))
+	}
+	return v
+}

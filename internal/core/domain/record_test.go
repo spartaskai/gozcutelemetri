@@ -30,6 +30,8 @@ func TestValidateRefusesWhatTheAgentNeverSends(t *testing.T) {
 		"request without source": func(b *Batch) { b.Requests[0].Source = "" },
 		"negative size":          func(b *Batch) { b.Requests[0].Bytes = -1 },
 		"negative duration":      func(b *Batch) { b.Requests[0].Duration = duration(-1) },
+		"long client":            func(b *Batch) { b.Requests[0].Origin.Client = strings.Repeat("1", MaxClientLength+1) },
+		"long path":              func(b *Batch) { b.Requests[0].Origin.Path = strings.Repeat("x", MaxPathLength+1) },
 		"infinite value":         func(b *Batch) { b.Metrics[0].Value = math.Inf(1) },
 		"long label":             func(b *Batch) { b.Metrics[0].Label = strings.Repeat("x", MaxLabelLength+1) },
 	} {

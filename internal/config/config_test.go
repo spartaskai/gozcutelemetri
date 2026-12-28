@@ -44,6 +44,9 @@ func TestAgentProblems(t *testing.T) {
 		log("name: web, type: apache, path: /a"):              "type",
 		log("name: web, type: nginx, format: x, path: /a"):    "format",
 		log("name: web, type: caddy, format: json, path: /a"): "format",
+		log("name: web, type: gin, path: /a"):                 "container",
+		log("name: web, type: gin, container: a, path: /a"):   "no path",
+		log("name: web, type: caddy, container: a"):           "only for type gin",
 		log("name: host, type: caddy, path: /a"):              "already used",
 		log("type: caddy, path: /a"):                          "name",
 	} {

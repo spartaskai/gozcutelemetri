@@ -2,6 +2,7 @@
 package caddy
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -24,6 +25,14 @@ type entry struct {
 	Duration *float64 `json:"duration"` // seconds
 	Status   *int     `json:"status"`
 	Size     int64    `json:"size"`
+	Request  struct {
+		RemoteIP string `json:"remote_ip"`
+		// ClientIP is the visitor's address when Caddy trusts a proxy in front of it.
+		ClientIP string `json:"client_ip"`
+		Method   string `json:"method"`
+		Host     string `json:"host"`
+		URI      string `json:"uri"`
+	} `json:"request"`
 }
 
 // Parser implements accesslog.Parser.
@@ -40,7 +49,8 @@ func (Parser) Parse(line []byte) (domain.HTTPRequest, bool, error) {
 	if e.Time == nil || e.Status == nil {
 		return domain.HTTPRequest{}, false, errIncomplete
 	}
-	request := domain.HTTPRequest{Time: unixTime(*e.Time), Status: *e.Status, Bytes: max(e.Size, 0)}
+	request := domain.HTTPRequest{Time: unixTime(*e.Time), Status: *e.Status, Bytes: max(e.Size, 0),
+		Origin: domain.NewOrigin(cmp.Or(e.Request.ClientIP, e.Request.RemoteIP), e.Request.Method, e.Request.Host, e.Request.URI)}
 	if e.Duration != nil && *e.Duration >= 0 {
 		d := time.Duration(*e.Duration * float64(time.Second))
 		request.Duration = &d

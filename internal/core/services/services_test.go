@@ -167,6 +167,12 @@ func (d *disk) DeleteBefore(_ context.Context, step time.Duration, before time.T
 	}
 	return nil
 }
+func (d *disk) DeleteErrorsBefore(ctx context.Context, before time.Time) error {
+	return d.DeleteBefore(ctx, domain.StepErrors, before)
+}
+func (d *disk) OldestError(ctx context.Context) (time.Time, error) {
+	return d.OldestBucket(ctx, domain.StepErrors)
+}
 func (d *disk) DeleteUnused(context.Context, time.Time, time.Time) error { return nil }
 func (d *disk) OldestBucket(_ context.Context, step time.Duration) (time.Time, error) {
 	return d.oldest[step], nil
@@ -182,24 +188,28 @@ func (d *disk) Shrink(context.Context) (int64, error) {
 func TestRetention(t *testing.T) {
 	const day = 24 * time.Hour
 	for name, c := range map[string]struct {
-		limit                  int64
-		minutesKept, hoursKept time.Duration
+		limit                              int64
+		minutesKept, errorsKept, hoursKept time.Duration
 	}{
-		"only the age limits":              {1 << 40, 30 * day, 365 * day},
-		"minutes go first":                 {365 + 10*100, 10 * day, 365 * day},
-		"then hours":                       {100 + 200, day, 185 * day},
-		"recent data stays over the limit": {1, day, 7 * day},
+		"only the age limits":              {1 << 40, 30 * day, 40 * day, 365 * day},
+		"the oldest errors go first":       {365 + 30*100 + 35*1000, 30 * day, 35 * day, 365 * day},
+		"minutes and errors go together":   {365 + 10*1100, 10 * day, 10 * day, 365 * day},
+		"then hours":                       {1100 + 200, day, day, 185 * day},
+		"recent data stays over the limit": {1, day, day, 7 * day},
 	} {
 		d := &disk{now: noon,
-			oldest: map[time.Duration]time.Time{domain.StepMinute: noon.Add(-60 * day), domain.StepHour: noon.Add(-800 * day)},
-			perDay: map[time.Duration]int64{domain.StepMinute: 100, domain.StepHour: 1}}
-		r := &Retention{Store: d, MinuteAge: 30 * day, HourAge: 365 * day, MaxBytes: c.limit,
+			oldest: map[time.Duration]time.Time{domain.StepMinute: noon.Add(-60 * day), domain.StepErrors: noon.Add(-60 * day), domain.StepHour: noon.Add(-800 * day)},
+			perDay: map[time.Duration]int64{domain.StepMinute: 100, domain.StepErrors: 1000, domain.StepHour: 1}}
+		r := &Retention{Store: d, MinuteAge: 30 * day, HourAge: 365 * day, ErrorAge: 40 * day, MaxBytes: c.limit,
 			Now: func() time.Time { return noon }, Log: slog.New(slog.DiscardHandler)}
 		if err := r.Clean(t.Context()); err != nil {
 			t.Fatal(err)
 		}
 		if minutes, hours := noon.Sub(d.oldest[domain.StepMinute]), noon.Sub(d.oldest[domain.StepHour]); minutes != c.minutesKept || hours != c.hoursKept {
 			t.Errorf("%s: kept %s of minutes and %s of hours, want %s and %s", name, minutes, hours, c.minutesKept, c.hoursKept)
+		}
+		if kept := noon.Sub(d.oldest[domain.StepErrors]); kept != c.errorsKept {
+			t.Errorf("%s: kept %s of errors, want %s", name, kept, c.errorsKept)
 		}
 	}
 }
@@ -285,5 +295,8 @@ func TestEveryRangeIsAlignedAndEndsWithTheLastFinishedPoint(t *testing.T) {
 	}
 	if _, err := reports.History(t.Context(), 1, "2h", ""); !errors.Is(err, domain.ErrInvalid) {
 		t.Errorf("unknown range: %v", err)
+	}
+	if _, err := reports.Errors(t.Context(), 1, "2h", ports.ErrorFilter{}); !errors.Is(err, domain.ErrInvalid) {
+		t.Errorf("errors, unknown range: %v", err)
 	}
 }

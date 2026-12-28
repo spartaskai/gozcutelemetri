@@ -60,6 +60,12 @@ export function tickTime(seconds: number): string {
   return date.getHours() === 0 && date.getMinutes() === 0 ? day.format(date) : clock.format(date)
 }
 
+/** "28 Dec, 14:05" */
+export function moment(time: string): string {
+  const date = new Date(time)
+  return `${day.format(date)}, ${clock.format(date)}`
+}
+
 /** "28 Dec, 14:05 – 14:10": a point covers a span of time. */
 export function span(seconds: number, length: number): string {
   const from = new Date(seconds * 1000)

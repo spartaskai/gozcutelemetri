@@ -17,7 +17,7 @@ var noon = time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
 
 func newStore(t *testing.T) (*Store, string) {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "with space & 100%", "test.db")
+	path := filepath.Join(t.TempDir(), "with space, quote ' & 100%", "test.db")
 	s, err := Open(t.Context(), path)
 	if err != nil {
 		t.Fatal(err)

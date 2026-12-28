@@ -8,3 +8,10 @@ panel:
   # The port is published on 127.0.0.1 only, see compose.yaml. Without this line the server refuses
   # to serve the panel on every address without HTTPS.
   access: container
+
+# Alerts by webhook, see the README. Try them with: docker compose run --rm server test-alert
+# alerts:
+#   webhook:
+#     url: https://example.com/hooks/alerts
+#     header: X-Webhook-Token
+#     token_file: /etc/gozcutelemetri/webhook.token

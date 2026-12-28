@@ -7,8 +7,8 @@ Docker containers. It sends the results to one server, which stores them in a si
 shows them. gozcutelemetri watches and explains; it never blocks traffic and never changes anything on
 a monitored server.
 
-**Status: early.** Metrics and the list of failed requests work. Attack detection, which is the goal of
-the project, is not part of this version.
+**Status: early.** Metrics, the list of failed requests and alerts with fixed limits work. Attack detection
+beyond that, which is the goal of the project, is not part of this version.
 
 ## What it shows
 
@@ -18,6 +18,8 @@ the project, is not part of this version.
   memory of each container. Missing data is a gap, not a zero.
 - **Errors:** which clients got 4xx and 5xx answers, and for which URLs. Choose a client to see its URLs, or
   a URL to see its clients.
+- **Alerts:** a request to your webhook when a client gets many 401 or 429 answers, when many requests fail
+  with 5xx, when a disk is almost full, or when a server stops sending data. Off until you set an address.
 
 ## Requirements
 
@@ -51,7 +53,7 @@ ssh -L 8470:127.0.0.1:8470 you@your-server
 ```
 
 To update, run `docker compose pull` and `docker compose up -d`. To stay on one version, write for example
-`GOZCUTELEMETRI_VERSION=0.2.0` to `deploy/.env`.
+`GOZCUTELEMETRI_VERSION=0.3.0` to `deploy/.env`.
 
 ### Access logs
 
@@ -105,6 +107,75 @@ in front of it (`SetTrustedProxies`).
 
 By default the agent starts at the end of an existing log. It follows rotation by renaming (Caddy,
 logrotate) and by `copytruncate`, and catches up with rotated and gzip-compressed logs after a stop.
+
+### Alerts
+
+Enter the address in `deploy/server.yaml`:
+
+```yaml
+alerts:
+  webhook:
+    url: https://example.com/hooks/alerts
+    header: X-Webhook-Token # the header in which the receiver expects the token
+    token_file: /etc/gozcutelemetri/webhook.token
+```
+
+Leave out `header` and `token_file` if the receiver needs no token. Otherwise write the token to
+`deploy/webhook.token`, let the user of the container read it, and enable the lines for it in
+`deploy/compose.yaml`. Files from version 0.2.0 or earlier do not have these lines yet; copy them from the
+current [compose.yaml](deploy/compose.yaml).
+
+```sh
+sudo chown 65532 webhook.token && sudo chmod 400 webhook.token
+```
+
+Then send a test alert, and restart the server when it has arrived:
+
+```sh
+docker compose run --rm server test-alert
+docker compose up -d --force-recreate server
+```
+
+The limits are under `rules` in the [settings](#settings). They are starting values: programs that ask again
+and again after a session has ended can also reach 20 answers with 401. The rule for clients needs their
+addresses, so it does nothing for logs with `client_ip: false`.
+
+An alert is a `POST` with JSON like this:
+
+```json
+{
+  "id": "EXAMPLEKQ5V7N2H4J6M3PRSTUV",
+  "rule": "client_errors",
+  "server": "web-1",
+  "at": "2026-03-01T12:14:00Z",
+  "summary": "198.51.100.7 got 34 errors (401, 429) on web-1",
+  "details": "198.51.100.7: 34 errors from 2026-03-01 12:01 UTC to 2026-03-01 12:14 UTC\n  429: 24\n  401: 10\n  POST example.com/login: 34",
+  "clients": [
+    {
+      "address": "198.51.100.7",
+      "log": "caddy",
+      "requests": 34,
+      "first": "2026-03-01T12:01:10Z",
+      "last": "2026-03-01T12:13:52Z",
+      "statuses": [{ "status": 429, "requests": 24 }, { "status": 401, "requests": 10 }],
+      "urls": [{ "method": "POST", "host": "example.com", "path": "/login", "requests": 34 }]
+    }
+  ],
+  "clients_total": 1
+}
+```
+
+The first six fields are always there. `rule` is `client_errors`, `server_errors` (with `failures`, which has
+the fields of a client except `address`), `disk_percent` (`disk`, `used_percent`), `no_data` (`last_seen`) or
+`test`. Paths and host names come from the clients; treat them as untrusted text.
+
+- One event is one alert. Errors and disks must be fine for an hour before the same trouble is reported
+  again. Clients that begin within 10 minutes after an alert about clients come together in the next one.
+- Any answer except 2xx is a failure. The alert is sent again after 1 to 15 minutes, for up to 24 hours, and
+  the panel shows that alerts are waiting; the reason is in the log of the server. Redirects are not followed.
+- The header `Idempotency-Key` holds the `id`. An alert can arrive twice when the connection breaks.
+
+If the receiver runs on a monitored server, it cannot report that this server is down.
 
 ### More servers
 
@@ -186,6 +257,21 @@ retention:
   hour_days: 365       # one-hour values
   error_days: 30       # clients and URLs of failed requests
   max_size_mb: 1024    # the oldest data is deleted first; the last 24 hours always stay
+alerts:
+  webhook:
+    url: ""            # empty: no alerts
+    header: ""         # sent with the token in token_file
+    token_file: ""
+  rules:               # a count or percentage of 0 switches a rule off, and so does no_data: 0s
+    client_errors:     # answers to one client
+      statuses: [401, 429]
+      count: 20
+      within: 10m      # a multiple of 10m
+    server_errors:     # 5xx answers of one server
+      count: 10
+      within: 5m
+    disk_percent: 90
+    no_data: 5m
 ```
 
 ## Data and privacy
@@ -194,6 +280,9 @@ retention:
   host and path, counted per 10 minutes and deleted after `error_days`.
 - **Not sent:** query strings and user agents, and addresses and paths of requests without an error. With
   `client_ip: false` no client address leaves the monitored server.
+- **Alerts:** with a webhook, the server sends the names of your servers, and addresses and URLs of clients
+  that reached a limit, to that address. Alerts and their addresses are deleted after delivery or 24 hours,
+  and an hour after the event is over.
 - **Containers:** names come from Docker's description files, which also hold the environment variables of
   the containers. The agent uses only the name. It does not use the Docker socket. It reads the output of
   the containers named under `logs` only, and sends nothing but the requests in it.
@@ -218,6 +307,9 @@ Records older than `minute_days` or more than 10 minutes in the future are refus
   minutes. What is over these limits is counted under "Other URLs" and "Other clients".
 - In the output of a container, every line that begins with `[GIN] ` counts as a request. A program that
   prints texts of its clients with line breaks lets them write such lines.
+- Alerts count the errors per client in blocks of 10 minutes, so up to 10 minutes more than `within` can be
+  included. An attack from many addresses that each stay below the limit is not reported, and neither are
+  errors that arrive later than `within`, for example after the agent was stopped.
 - One password for the panel, without a second factor.
 
 ## Development

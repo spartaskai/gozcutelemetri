@@ -36,6 +36,7 @@ type PanelAccess interface {
 // PanelReports answers the questions of the panel.
 type PanelReports interface {
 	Overview(ctx context.Context) ([]services.ServerStatus, error)
+	RefusedAlerts(ctx context.Context) (ports.RefusedAlerts, error)
 	History(ctx context.Context, agentID int64, rangeName, source string) (*services.History, error)
 	Errors(ctx context.Context, agentID int64, rangeName string, f ports.ErrorFilter) (*services.Errors, error)
 }
@@ -164,7 +165,12 @@ func (h *Panel) servers(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, err)
 		return
 	}
-	h.writeJSON(w, serverList(servers, time.Now().UTC()))
+	refused, err := h.reports.RefusedAlerts(r.Context())
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	h.writeJSON(w, serverList(servers, refused, time.Now().UTC()))
 }
 
 func (h *Panel) metrics(w http.ResponseWriter, r *http.Request) {

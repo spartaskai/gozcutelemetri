@@ -153,6 +153,14 @@ type ReportStore interface {
 	LatestMetrics(ctx context.Context, agentID int64, since time.Time) ([]MetricPoint, error)
 	ErrorClients(ctx context.Context, agentID int64, f ErrorFilter) (ErrorClients, error)
 	ErrorURLs(ctx context.Context, agentID int64, f ErrorFilter) (ErrorURLs, error)
+	RefusedAlerts(ctx context.Context) (RefusedAlerts, error)
+}
+
+// RefusedAlerts are the waiting alerts that the receiver did not take at least once.
+type RefusedAlerts struct {
+	Count int64
+	// Oldest is the zero time when there are none.
+	Oldest time.Time
 }
 
 // AccessStore keeps the panel password and its sessions.

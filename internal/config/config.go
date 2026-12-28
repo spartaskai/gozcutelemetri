@@ -220,14 +220,20 @@ func (l *Log) check(names map[string]bool) error {
 func (c *Agent) SpoolBytes() int64 { return c.Spool.MaxSizeMB * megabyte }
 
 // Key reads the agent's key.
-func (c *Agent) Key() (string, error) {
-	content, err := os.ReadFile(c.Server.KeyFile)
+func (c *Agent) Key() (string, error) { return readSecret("server.key_file", c.Server.KeyFile) }
+
+// readSecret reads a file that contains one line. The setting is only for the messages.
+func readSecret(setting, path string) (string, error) {
+	content, err := os.ReadFile(path)
 	if err != nil {
-		return "", fmt.Errorf("read server.key_file: %w", err)
+		return "", fmt.Errorf("read %s: %w", setting, err)
 	}
-	key := strings.TrimSpace(string(content))
-	if key == "" {
-		return "", fmt.Errorf("server.key_file %s is empty", c.Server.KeyFile)
+	secret := strings.TrimSpace(string(content))
+	if secret == "" {
+		return "", fmt.Errorf("%s %s is empty", setting, path)
 	}
-	return key, nil
+	if strings.ContainsFunc(secret, func(r rune) bool { return r < ' ' || r > '~' }) {
+		return "", fmt.Errorf("%s %s must contain one line of plain characters", setting, path)
+	}
+	return secret, nil
 }

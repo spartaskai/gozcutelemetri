@@ -34,6 +34,7 @@ const usage = `Usage: gozcutelemetri <command> [-config file]
   add-server -name web-1              register a server and print the key for its agent
   add-server -name web-1 -replace-key replace the key of a registered server
   set-password                        set the password of the panel
+  test-alert                          send a test alert to the webhook
   version
 
 The agent reads /etc/gozcutelemetri/agent.yaml, every other command /etc/gozcutelemetri/server.yaml.
@@ -91,6 +92,8 @@ func run(ctx context.Context, args []string, in io.Reader, out io.Writer) error 
 		return addServer(ctx, *path, *name, *replace, out)
 	case "set-password":
 		return setPassword(ctx, *path, in, out)
+	case "test-alert":
+		return testAlert(ctx, *path, out)
 	default:
 		return fmt.Errorf("unknown command %q\n%s", args[0], usage)
 	}
@@ -130,6 +133,26 @@ func addServer(ctx context.Context, path, name string, replace bool, out io.Writ
 		_, err = fmt.Fprintf(out, "key:         %s\nfingerprint: %s\n\nThe key is not shown again.\n", key, fingerprint)
 		return err
 	})
+}
+
+func testAlert(ctx context.Context, path string, out io.Writer) error {
+	c, err := config.LoadServer(path)
+	if err != nil {
+		return err
+	}
+	sender, err := server.AlertSender(c)
+	if err != nil {
+		return err
+	}
+	if sender == nil {
+		return errors.New("alerts.webhook.url is not set")
+	}
+	answer, err := services.SendSample(ctx, sender, time.Now())
+	if err != nil {
+		return fmt.Errorf("test alert: %w", err)
+	}
+	_, err = fmt.Fprintf(out, "The receiver answered: %s\n", answer)
+	return err
 }
 
 // readPassword asks on a terminal, without showing what is typed, and otherwise reads one line.

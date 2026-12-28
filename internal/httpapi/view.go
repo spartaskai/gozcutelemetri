@@ -15,6 +15,13 @@ type serversView struct {
 	// Now is the server's clock, so that ages do not depend on the clock of the browser.
 	Now     time.Time    `json:"now"`
 	Servers []serverView `json:"servers"`
+	// RefusedAlerts is nil when the receiver of alerts takes them.
+	RefusedAlerts *refusedAlertsView `json:"refused_alerts"`
+}
+
+type refusedAlertsView struct {
+	Count    int64     `json:"count"`
+	OldestAt time.Time `json:"oldest_at"`
 }
 
 type serverView struct {
@@ -60,8 +67,11 @@ type containerView struct {
 	Memory *float64 `json:"memory"`
 }
 
-func serverList(servers []services.ServerStatus, now time.Time) serversView {
+func serverList(servers []services.ServerStatus, refused ports.RefusedAlerts, now time.Time) serversView {
 	view := serversView{Now: now, Servers: make([]serverView, 0, len(servers))}
+	if refused.Count > 0 {
+		view.RefusedAlerts = &refusedAlertsView{Count: refused.Count, OldestAt: refused.Oldest}
+	}
 	for i := range servers {
 		view.Servers = append(view.Servers, serverItem(&servers[i]))
 	}

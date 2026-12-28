@@ -18,6 +18,7 @@
 .env.*
 !.env.example
 *.key
+*.token
 *.pem
 *.crt
 /agent.yaml

@@ -126,6 +126,9 @@ func (f *fakePanel) SignOut(context.Context, string) error { f.token = ""; retur
 func (*fakePanel) Overview(context.Context) ([]services.ServerStatus, error) {
 	return []services.ServerStatus{{Agent: ports.Agent{ID: 1, Name: "web-1"}, State: services.StateNew}}, nil
 }
+func (*fakePanel) RefusedAlerts(context.Context) (ports.RefusedAlerts, error) {
+	return ports.RefusedAlerts{Count: 2, Oldest: time.Unix(60, 0).UTC()}, nil
+}
 func (*fakePanel) History(_ context.Context, _ int64, name, _ string) (*services.History, error) {
 	if name != "1h" {
 		return nil, domain.ErrInvalid
@@ -193,6 +196,9 @@ func TestPanelSession(t *testing.T) {
 		if w := do(h, call{method: "GET", path: path, cookie: cookie}); w.Code != status {
 			t.Errorf("%s: %d, want %d", path, w.Code, status)
 		}
+	}
+	if w := do(h, call{method: "GET", path: "/api/servers", cookie: cookie}); !strings.Contains(w.Body.String(), `"refused_alerts":{"count":2,"oldest_at":"1970-01-01T00:01:00Z"}`) {
+		t.Errorf("refused alerts: got %s", w.Body)
 	}
 	crossSite := map[string]string{"Sec-Fetch-Site": "cross-site", "Origin": "https://evil.example"}
 	if w := do(h, call{method: "DELETE", path: "/api/session", cookie: cookie, header: crossSite}); w.Code != 403 {

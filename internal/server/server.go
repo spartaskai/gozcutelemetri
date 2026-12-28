@@ -18,6 +18,7 @@ import (
 	"github.com/spartaskai/gozcutelemetri/internal/httpapi"
 	"github.com/spartaskai/gozcutelemetri/internal/store/sqlite"
 	"github.com/spartaskai/gozcutelemetri/internal/transport"
+	"github.com/spartaskai/gozcutelemetri/internal/webhook"
 	"github.com/spartaskai/gozcutelemetri/web"
 )
 
@@ -69,8 +70,16 @@ func Run(ctx context.Context, c *config.Server, log *slog.Logger) (err error) {
 	retention := &services.Retention{Store: store, MinuteAge: c.MinuteAge(), HourAge: c.HourAge(),
 		ErrorAge: c.ErrorAge(), MaxBytes: c.MaxBytes(), Now: time.Now, Log: log}
 
+	alerts, err := newAlerts(ctx, c, store, log)
+	if err != nil {
+		return err
+	}
+
 	group, ctx := errgroup.WithContext(ctx)
 	group.Go(func() error { retention.Run(ctx); return nil })
+	if alerts != nil {
+		group.Go(func() error { alerts.Run(ctx); return nil })
+	}
 	group.Go(func() error {
 		return serve(ctx, "ingest", c.Ingest.Listen, httpapi.NewIngest(access, ingest, log),
 			&tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{cert}}, log)
@@ -89,6 +98,39 @@ func Run(ctx context.Context, c *config.Server, log *slog.Logger) (err error) {
 	})
 	log.Info("server started", "ingest", c.Ingest.Listen, "panel", c.Panel.Listen, "fingerprint", fingerprint)
 	return group.Wait()
+}
+
+// AlertSender returns the receiver of alerts, or nil when none is configured.
+func AlertSender(c *config.Server) (*webhook.Sender, error) {
+	if c.Alerts.Webhook.URL == "" {
+		return nil, nil
+	}
+	token, err := c.Alerts.Token()
+	if err != nil {
+		return nil, err
+	}
+	return webhook.New(c.Alerts.Webhook.URL, c.Alerts.Webhook.Header, token), nil
+}
+
+// newAlerts returns nil when alerts are switched off.
+func newAlerts(ctx context.Context, c *config.Server, store *sqlite.Store, log *slog.Logger) (*services.Alerts, error) {
+	sender, err := AlertSender(c)
+	if err != nil {
+		return nil, err
+	}
+	if sender == nil {
+		if err := store.ForgetAlerts(ctx); err != nil {
+			return nil, fmt.Errorf("forget alerts: %w", err)
+		}
+		return nil, nil
+	}
+	alerts := &services.Alerts{Agents: store, Reports: store, Store: store, Sender: sender,
+		Now: time.Now, Log: log, Started: time.Now()}
+	from, to := &c.Alerts.Rules, &alerts.Rules
+	to.ClientErrors.Statuses, to.ClientErrors.Count, to.ClientErrors.Within = from.ClientErrors.Statuses, from.ClientErrors.Count, from.ClientErrors.Within
+	to.ServerErrors.Count, to.ServerErrors.Within = from.ServerErrors.Count, from.ServerErrors.Within
+	to.DiskPercent, to.NoData = from.DiskPercent, from.NoData
+	return alerts, nil
 }
 
 // serve runs one listener and lets open requests finish when ctx ends.

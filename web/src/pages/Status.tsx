@@ -2,8 +2,8 @@ import type { ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { getServers, type Server, type Usage } from '../api.ts'
 import { Skeleton, StaleNotice } from '../components/LoadState.tsx'
-import { ServerFindings, ServerStateLabel } from '../components/ServerHealth.tsx'
-import { durationUnit, percent, perSecond, usage, withUnit } from '../format.ts'
+import { count, Findings, ServerFindings, ServerStateLabel } from '../components/ServerHealth.tsx'
+import { age, durationUnit, percent, perSecond, usage, withUnit } from '../format.ts'
 import { usePolling } from '../usePolling.ts'
 
 const refresh = 10_000
@@ -15,6 +15,11 @@ export function Status({ onSignedOut }: { onSignedOut: () => void }) {
     <>
       <h1 className="mb-4 text-lg font-semibold">Status</h1>
       {failed && <StaleNotice hasData={data !== null} />}
+      {data?.refused_alerts && (
+        <div className="card mb-4 px-4 py-3">
+          <Findings texts={[`Webhook fails: ${count(data.refused_alerts.count, 'alert')} waiting for up to ${age(Date.parse(data.now) - Date.parse(data.refused_alerts.oldest_at))}. The reason is in the log of the server.`]} />
+        </div>
+      )}
       {!data ? (
         !failed && <Skeleton className="h-40" />
       ) : data.servers.length === 0 ? (

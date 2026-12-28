@@ -44,6 +44,8 @@ export interface Server {
 export interface ServerList {
   now: string
   servers: Server[]
+  /** null when the webhook takes the alerts. */
+  refused_alerts: { count: number; oldest_at: string } | null
 }
 
 /** One value per entry of History.times; null means that there is no data. */

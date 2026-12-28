@@ -11,6 +11,12 @@ services:
     volumes:
       - ./server.yaml:/etc/gozcutelemetri/server.yaml:ro
       - server-data:/var/lib/gozcutelemetri
+      # The token for alerts, see server.yaml. The user 65532 must be able to read the file.
+      # - type: bind
+      #   source: ./webhook.token
+      #   target: /etc/gozcutelemetri/webhook.token
+      #   read_only: true
+      #   bind: { create_host_path: false }
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]

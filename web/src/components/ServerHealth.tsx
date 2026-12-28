@@ -48,16 +48,19 @@ function findings(server: Server): string[] {
   return found
 }
 
-function count(n: number, one: string, many = `${one}s`): string {
+export function count(n: number, one: string, many = `${one}s`): string {
   return `${n.toLocaleString('en-US')} ${n === 1 ? one : many}`
 }
 
 export function ServerFindings({ server }: { server: Server }) {
   const found = findings(server)
-  if (!found.length) return null
+  return found.length ? <Findings texts={found} /> : null
+}
+
+export function Findings({ texts }: { texts: string[] }) {
   return (
     <ul className="space-y-0.5 text-sm">
-      {found.map((text) => (
+      {texts.map((text) => (
         <li key={text} className="flex gap-1.5 break-words [overflow-wrap:anywhere]">
           <span aria-hidden className="mt-1.5 size-2 shrink-0 rounded-sm bg-warning" />
           {text}

@@ -87,6 +87,15 @@ func (s *Reports) Overview(ctx context.Context) ([]ServerStatus, error) {
 	return servers, nil
 }
 
+// RefusedAlerts tells whether the receiver of alerts has trouble.
+func (s *Reports) RefusedAlerts(ctx context.Context) (ports.RefusedAlerts, error) {
+	refused, err := s.Store.RefusedAlerts(ctx)
+	if err != nil {
+		return refused, fmt.Errorf("count refused alerts: %w", err)
+	}
+	return refused, nil
+}
+
 func stateOf(a ports.Agent, now time.Time) ServerState {
 	switch {
 	case a.LastSeenAt.IsZero():
